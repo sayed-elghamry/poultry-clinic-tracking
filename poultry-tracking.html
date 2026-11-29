@@ -2693,7 +2693,7 @@ function rxRender(ctx,S,d){
       }
       if(p.title) block(p.title,25,800,1.4,3);
       if(p.days) block(p.days,21,800,1.4,5,true);
-      items.forEach(it=>block(it,20,600,1.7,2));
+      items.forEach(it=>block(it,20,600,1.55,2));
     });
     const packs=d.packs||[];
     if(packs.length){
@@ -2717,7 +2717,7 @@ function rxRender(ctx,S,d){
     return y;
   }
   let f=1; while(f>0.45&&drawProgs(f,true)>BOT) f-=0.05;
-  drawProgs(f,false);
+  drawProgs(f,false); window.__rxScale=f;
   /* فترة السحب + المتابعة */
   if(d.wd) txt("فترة السحب: "+d.wd,160,258.5,{pt:12,w:700,c:PLUM});
   if(d.follow){ const pf=fit(d.follow,60,13,8,700); txt(d.follow,128,268.6,{pt:pf,w:700,a:"center"}); }
@@ -2796,7 +2796,7 @@ async function buildPrescriptionCanvas(override){
   const dx=confirmed.length?confirmed.join("، "):(top&&top.d&&top.score>0?top.d.ar:"");
   const programs=[];
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
-  if(opinion||(house&&!anyTarget)) programs.push({title:house,days:"",text:opinion});
+  if(house&&!anyTarget) programs.push({title:house,days:"",text:""});
   if(meds.length){
     const tOrder=[]; meds.forEach(m=>{ const t=(m.target||"").trim(); if(!tOrder.includes(t)) tOrder.push(t); });
     tOrder.forEach(t=>{
@@ -2844,20 +2844,30 @@ function collapseCombos(meds){
   });
   return out;
 }
+/* مفتاح موحّد لمجموعة الأيام: نفس الأيام تتجمّع مع بعض سواء اتكتبت نص أو اتعلّمت بالمربعات */
+function dayKeyOfLabel(label){
+  let t=String(label||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").trim();
+  const names=[["السبت"],["الاحد"],["الاثنين","الاتنين"],["الثلاثاء","التلات","الثلاث"],["الاربعاء","الاربع"],["الخميس"],["الجمعه"]];
+  const found=[];
+  names.forEach((arr,i)=>arr.forEach(n=>{ if(t.indexOf(n)>=0){ if(!found.includes(i)) found.push(i); t=t.split(n).join(" "); } }));
+  if(!found.length) return null;
+  if(t.replace(/[\s,،\-و]+/g,"")!=="") return null;
+  return "days:"+found.sort((a,b)=>a-b).join(",");
+}
 function groupMedsByDays(meds){
   const groups=[]; const index={};
   collapseCombos(meds).forEach(m=>{
     let key, label;
     if(m.daysLabel && String(m.daysLabel).trim()){
-      label=String(m.daysLabel).trim(); key="lbl:"+label.replace(/\s+/g," ");
+      label=String(m.daysLabel).trim(); key=dayKeyOfLabel(label)||("lbl:"+label.replace(/\s+/g," "));
     } else if(m.__combo && m.comboType==="injection"){
       key="__injection_once__"; label="مرة واحدة (حقن)";
     } else if(m.__combo && m.comboDays && m.comboDays.length){
-      key="combo:"+[...m.comboDays].sort((a,b)=>a-b).join(",");
+      key="days:"+[...m.comboDays].sort((a,b)=>a-b).join(",");
       label=DAY_NAMES.filter((d,i)=>m.comboDays.includes(i)).join("، ");
     } else {
-      key=(m.days&&m.days.length)?[...m.days].sort((a,b)=>a-b).join(","):"";
-      label=key? DAY_NAMES.filter((d,i)=>key.split(",").map(Number).includes(i)).join("، ") : "يوميًا";
+      key=(m.days&&m.days.length)?"days:"+[...m.days].sort((a,b)=>a-b).join(","):"";
+      label=key? DAY_NAMES.filter((d,i)=>key.slice(5).split(",").map(Number).includes(i)).join("، ") : "يوميًا";
     }
     if(!(key in index)){
       index[key]=groups.length;
