@@ -577,6 +577,7 @@
         </label>
         <span id="rxStatus" class="small"></span>
         <button type="button" class="btn sm" onclick="previewPrescriptionPDF()">🖨 معاينة روشتة بالترويسة (PDF)</button>
+        <label class="small" style="display:flex;align-items:center;gap:6px;margin-top:6px"><input type="checkbox" id="rx_incl_opinion" style="width:auto"> إدراج «رأي الطبيب والخلاصة» في الروشتة المطبوعة</label>
       </div>
       <div id="rxPreviewWrap"></div>
       <div class="row" style="margin-top:6px">
@@ -2796,7 +2797,8 @@ async function buildPrescriptionCanvas(override){
   const dx=confirmed.length?confirmed.join("، "):(top&&top.d&&top.score>0?top.d.ar:"");
   const programs=[];
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
-  if(house&&!anyTarget) programs.push({title:house,days:"",text:""});
+  const inclOp=!!(document.getElementById("rx_incl_opinion")&&document.getElementById("rx_incl_opinion").checked);
+  if((house&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
   if(meds.length){
     const tOrder=[]; meds.forEach(m=>{ const t=(m.target||"").trim(); if(!tOrder.includes(t)) tOrder.push(t); });
     tOrder.forEach(t=>{
