@@ -663,10 +663,11 @@
       <h2>📦 استهلاك صنف معيّن خلال شهر</h2>
       <div class="small" style="color:#777;margin-bottom:8px">
         بيحسب الكمية المطلوبة من الصنف بناءً على نص الجرعة المسجَّل في كل زيارة (الرقم الأول قبل "/" × عدد الأيام)، وبيقسمها على حجم العبوة. الزيارات اللي مش واضح فيها الجرعة أو المدة أو العبوة بتتعلّم "محتاج مراجعة يدوية" بدل ما يتحط رقم تخميني.
-        <br>💡 سيب حقل "اسم الصنف" فاضي واختَر الشهر بس عشان تشوف <b>كل الأدوية المنصرفة خلال الشهر وكمياتها</b> في جدول واحد.
+        <br>💡 سيب حقل "اسم الصنف" فاضي واختَر الشهر بس عشان تشوف <b>كل الأدوية المنصرفة خلال الشهر وكمياتها</b> في جدول واحد.<br>🏷 اكتب <b>اسم الشركة</b> (من غير صنف) عشان تشوف <b>كل مسحوبات الشركة دي خلال الشهر</b> وعدد عباواتها، أو اكتب الشركة والصنف مع بعض لتفاصيل صنف الشركة.
       </div>
       <div class="grid3">
         <div class="field"><label>اسم الصنف</label><input id="cons_drug" list="drugSuggestions" placeholder="اكتب اسم الدواء…"></div>
+        <div class="field"><label>اسم الشركة (اختياري)</label><input id="cons_company" list="companySuggestions" placeholder="كل مسحوبات الشركة…"></div>
         <div class="field"><label>الشهر</label><input id="cons_month" type="month"></div>
         <div class="field" style="align-self:end"><button class="btn pri" style="width:100%" onclick="runConsumptionReport()">🔍 احسب الاستهلاك</button></div>
       </div>
@@ -5700,7 +5701,10 @@ function patternLabel(d){
   return PATTERN_LABEL[d.pattern]||d.pattern;
 }
 let LAST_CONSUMPTION_DATA=null; // للاستخدام في تصدير الـ PDF
-function computeMonthlyConsumption(drugName, yearMonth){
+/* مطابقة اسم الشركة بتسامح (همزات/تاء مربوطة/مسافات) وبتحتوي: "ايفا" تلقط "إيفا فارما" */
+function normCo(x){ return String(x||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[\s\-_.]+/g,""); }
+function companyMatches(m,filter){ const f=normCo(filter); if(!f) return true; const c=normCo(m.company); return !!c && c.indexOf(f)>=0; }
+function computeMonthlyConsumption(drugName, yearMonth, company){
   const key=(drugName||"").trim().toLowerCase();
   if(!key || !yearMonth) return [];
   const [y,mo]=yearMonth.split("-");
@@ -5712,15 +5716,16 @@ function computeMonthlyConsumption(drugName, yearMonth){
     (v.medications||[]).forEach(m=>{
       m=effMed(m); if(!m) return;
       if((m.drug||"").trim().toLowerCase()!==key) return;
+      if(!companyMatches(m,company)) return;
       const client=STATE.clients.find(c=>c.id===v.clientId);
-      entries.push({date:v.date, clientName:client?client.name:"—", doseRaw:m.dose||"", packRaw:m.pack||"", comboType:m.comboType||"", calc:computeMedicationNeed(m, v.waterEstimateL)});
+      entries.push({date:v.date, clientName:client?client.name:"—", company:m.company||"", doseRaw:m.dose||"", packRaw:m.pack||"", comboType:m.comboType||"", calc:computeMedicationNeed(m, v.waterEstimateL)});
     });
   });
   entries.sort((a,b)=>new Date(a.date)-new Date(b.date));
   return entries;
 }
 // كل الأصناف المنصرفة خلال شهر معيّن مجمّعة مع بعض (بدل ما تدوّر على كل صنف لوحده) — لكل صنف: إجمالي الكمية حسب كل عبوة اتكتبت بيها، وعدد العبوات المطلوبة
-function computeAllDrugsMonthlyConsumption(yearMonth){
+function computeAllDrugsMonthlyConsumption(yearMonth, company){
   if(!yearMonth) return [];
   const [y,mo]=yearMonth.split("-");
   const byDrug={}; // key(lowercase) -> {displayName, visitCount, manualCount, packGroups:{packRaw:{base,family}}}
@@ -5732,8 +5737,10 @@ function computeAllDrugsMonthlyConsumption(yearMonth){
       m=effMed(m); if(!m) return;
       const name=(m.drug||"").trim();
       if(!name) return;
+      if(!companyMatches(m,company)) return;
       const key=name.toLowerCase();
-      const g=byDrug[key]||(byDrug[key]={displayName:name, visitCount:0, manualCount:0, packGroups:{}});
+      const g=byDrug[key]||(byDrug[key]={displayName:name, visitCount:0, manualCount:0, packGroups:{}, companies:{}});
+      if(m.company){ const ck=normCo(m.company); if(!g.companies[ck]) g.companies[ck]=String(m.company).trim(); }
       g.visitCount++;
       const calc=computeMedicationNeed(m, v.waterEstimateL);
       if(calc.ok){
@@ -5747,10 +5754,10 @@ function computeAllDrugsMonthlyConsumption(yearMonth){
   });
   return Object.values(byDrug).sort((a,b)=>a.displayName.localeCompare(b.displayName,"ar"));
 }
-function renderAllDrugsConsumption(month){
+function renderAllDrugsConsumption(month, company){
   const host=document.getElementById("consumptionResults");
-  const drugs=computeAllDrugsMonthlyConsumption(month);
-  if(!drugs.length){ host.innerHTML=`<div class="small" style="color:#777;margin-top:10px">مفيش أدوية مسجَّلة في أي زيارة خلال الشهر ده.</div>`; return; }
+  const drugs=computeAllDrugsMonthlyConsumption(month, company);
+  if(!drugs.length){ host.innerHTML=`<div class="small" style="color:#777;margin-top:10px">${company?`مفيش مسحوبات مسجَّلة لشركة «${company}» خلال الشهر ده (تأكد إن اسم الشركة متسجّل في خانة "الشركة" داخل أدوية الزيارات).`:'مفيش أدوية مسجَّلة في أي زيارة خلال الشهر ده.'}</div>`; return; }
   const rows=drugs.map(g=>{
     const packLines=Object.keys(g.packGroups).map(key=>{
       const gg=g.packGroups[key];
@@ -5762,16 +5769,17 @@ function renderAllDrugsConsumption(month){
     }).join('<br>')||'—';
     return `<tr>
       <td style="cursor:pointer;color:#1c6b45;text-decoration:underline" onclick="document.getElementById('cons_drug').value='${g.displayName.replace(/'/g,"\\'")}';runConsumptionReport()">${g.displayName}</td>
+      <td style="font-size:12px;color:#555">${Object.values(g.companies).join("، ")||'—'}</td>
       <td style="text-align:center">${g.visitCount}${g.manualCount?` <span style="color:#b00">(⚠️${g.manualCount})</span>`:''}</td>
       <td>${packLines}</td>
     </tr>`;
   }).join("");
   host.innerHTML=`
     <div style="margin-top:14px">
-      <div class="small" style="color:#555;margin-bottom:6px">إجمالي الأصناف المستخدمة خلال الشهر: <b>${drugs.length}</b> — اضغط على اسم أي صنف لعرض تفاصيل زياراته بالكامل</div>
+      <div class="small" style="color:#555;margin-bottom:6px">${company?`🏷 مسحوبات شركة «<b>${company}</b>» — `:''}إجمالي الأصناف المستخدمة خلال الشهر: <b>${drugs.length}</b> — اضغط على اسم أي صنف لعرض تفاصيل زياراته بالكامل</div>
       <div style="overflow-x:auto">
       <table class="tbl" style="width:100%;font-size:13px">
-        <thead><tr><th>الصنف</th><th>عدد الزيارات</th><th>إجمالي الكمية / العبوات المطلوبة</th></tr></thead>
+        <thead><tr><th>الصنف</th><th>الشركة</th><th>عدد الزيارات</th><th>إجمالي الكمية / العبوات المطلوبة</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       </div>
@@ -5886,12 +5894,13 @@ function recalcFeedMix(){
 function runConsumptionReport(){
   const drug=document.getElementById("cons_drug").value.trim();
   const month=document.getElementById("cons_month").value;
+  const company=(document.getElementById("cons_company")||{value:""}).value.trim();
   const host=document.getElementById("consumptionResults");
   if(!month){ host.innerHTML=`<div class="small" style="color:#b00">من فضلك اختَر الشهر على الأقل.</div>`; return; }
-  if(!drug){ renderAllDrugsConsumption(month); return; }
-  const entries=computeMonthlyConsumption(drug, month);
-  LAST_CONSUMPTION_DATA={drug, month, entries};
-  if(!entries.length){ host.innerHTML=`<div class="small" style="color:#777;margin-top:10px">لا توجد زيارات مسجَّلة بهذا الصنف خلال الشهر المحدَّد.</div>`; return; }
+  if(!drug){ renderAllDrugsConsumption(month, company); return; }
+  const entries=computeMonthlyConsumption(drug, month, company);
+  LAST_CONSUMPTION_DATA={drug, month, entries, company};
+  if(!entries.length){ host.innerHTML=`<div class="small" style="color:#777;margin-top:10px">لا توجد زيارات مسجَّلة بهذا الصنف${company?` من شركة «${company}»`:""} خلال الشهر المحدَّد.</div>`; return; }
   // تجميع حسب حجم العبوة الفعلي (موحَّد بالقيمة، مش بنص الكتابة) — ده اللي يضمن إن نفس الصنف
   // لما يكون جزء منه بالحقن وجزء منه في المياه (بنفس حجم العبوة) يتجمّعوا في إجمالي واحد صحيح،
   // بدل ما يظهروا كأنهم صنفين مختلفين بعدد عبوات متفرّق لكل سطر لوحده.
@@ -5905,14 +5914,14 @@ function runConsumptionReport(){
       g.base+=c.totalBase; g.count++; g.labels.add(gk.label||'—');
       const comboIcon=e.comboType==='injection'?' 💉':(e.comboType==='water'?' 💧':'');
       return `<tr>
-        <td>${e.date}</td><td>${e.clientName}</td><td>${e.doseRaw}${comboIcon}</td><td>${e.packRaw||'—'}</td>
+        <td>${e.date}</td><td>${e.clientName}</td><td>${e.company||"—"}</td><td>${e.doseRaw}${comboIcon}</td><td>${e.packRaw||'—'}</td>
         <td>${patternLabel(c.dose)}${c.dose.perLiter?` (تركيز/لتر — ${c.dose.hoursPerDay?('سقاية '+c.dose.hoursPerDay+'س/24 ⇐ '):''}ماء ${(c.usedWaterEstimate*c.dose.hoursFraction).toFixed(0)} لتر/يوم)`:''}</td>
         <td>${baseAmountLabel(c.totalBase, c.dose.family)}</td>
       </tr>`;
     } else {
       manualCount++;
       return `<tr style="background:#fff3f3">
-        <td>${e.date}</td><td>${e.clientName}</td><td>${e.doseRaw}</td><td>${e.packRaw||'—'}</td>
+        <td>${e.date}</td><td>${e.clientName}</td><td>${e.company||"—"}</td><td>${e.doseRaw}</td><td>${e.packRaw||'—'}</td>
         <td colspan="2" style="color:#b00">⚠️ محتاج مراجعة يدوية — ${c.reason}</td>
       </tr>`;
     }
@@ -5936,7 +5945,7 @@ function runConsumptionReport(){
       <div class="small" style="color:#888;margin-bottom:8px">ملحوظة: الجدول تحت بيعرض كل سطر علاج على حدة (بالكمية فقط)، وعدد العبوات المطلوب هو الإجمالي في الملخّص فوق — مش جمع كل سطر لوحده.</div>
       <div style="overflow-x:auto">
       <table class="tbl" style="width:100%;font-size:13px">
-        <thead><tr><th>التاريخ</th><th>العميل</th><th>الجرعة (كما كُتبت)</th><th>العبوة</th><th>نمط الجرعة</th><th>الكمية المحسوبة</th></tr></thead>
+        <thead><tr><th>التاريخ</th><th>العميل</th><th>الشركة</th><th>الجرعة (كما كُتبت)</th><th>العبوة</th><th>نمط الجرعة</th><th>الكمية المحسوبة</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       </div>
@@ -5947,7 +5956,7 @@ function runConsumptionReport(){
 }
 async function exportConsumptionReportPDF(){
   if(!LAST_CONSUMPTION_DATA || !LAST_CONSUMPTION_DATA.entries.length){ alert("احسب الاستهلاك أولاً."); return; }
-  const {drug, month, entries}=LAST_CONSUMPTION_DATA;
+  const {drug, month, entries, company}=LAST_CONSUMPTION_DATA;
   try{
     const logo=new Image(); logo.src=LOGO_B64;
     let logoOk=true;
@@ -5966,7 +5975,7 @@ async function exportConsumptionReportPDF(){
       if(logoOk){ try{ ctx.drawImage(logo, logoX, logoY, logoSize, logoSize); }catch(e){} }
       ctx.direction="rtl"; ctx.textAlign="center"; ctx.fillStyle="#1c6b45";
       ctx.font=`bold ${Math.round(20*scale)}px Tahoma, Arial`;
-      ctx.fillText(`تقرير استهلاك صنف — ${drug}`, W/2, logoY+(logoOk?logoSize:0)+Math.round(30*scale));
+      ctx.fillText(`تقرير استهلاك صنف — ${drug}${company?` — شركة ${company}`:""}`, W/2, logoY+(logoOk?logoSize:0)+Math.round(30*scale));
       ctx.font=`${Math.round(13*scale)}px Tahoma, Arial`; ctx.fillStyle="#555";
       ctx.fillText(`شهر ${month}`, W/2, logoY+(logoOk?logoSize:0)+Math.round(52*scale));
       y=logoY+(logoOk?logoSize:0)+Math.round(75*scale);
