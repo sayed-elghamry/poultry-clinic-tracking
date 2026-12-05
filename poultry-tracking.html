@@ -5433,12 +5433,47 @@ function renderDrugManager(){
   if(q) rows=rows.filter(r=>r.key.includes(q));
   __drugMgrRows=rows;
   if(!rows.length){ box.innerHTML='<div class="small" style="color:#999">لا توجد أصناف.</div>'; return; }
-  box.innerHTML='<table style="width:100%;border-collapse:collapse;min-width:520px"><thead><tr style="background:var(--surface2,#f4f6f4)"><th style="padding:6px;text-align:right">الصنف</th><th style="padding:6px">الزيارات</th><th style="padding:6px">العبوة</th><th style="padding:6px">الشركة</th><th style="padding:6px"></th></tr></thead><tbody>'+
-   rows.map((r,i)=>{
+  box.innerHTML=rows.map((r,i)=>{
      const names=Object.keys(r.variants); const label=names.sort((a,b)=>(r.variants[b]||0)-(r.variants[a]||0))[0];
      const alt=names.length>1?'<div class="small" style="color:#b26a00">⚠ مكتوب بأشكال: '+names.map(epiEsc).join(" | ")+'</div>':"";
-     return '<tr style="border-bottom:1px solid #eee"><td style="padding:6px">'+epiEsc(label)+alt+'</td><td style="padding:6px;text-align:center">'+r.visits+'</td><td style="padding:6px;text-align:center">'+epiEsc(r.pack||"—")+'</td><td style="padding:6px;text-align:center">'+epiEsc(r.company||"—")+'</td><td style="padding:6px;text-align:center"><button class="btn" onclick="renameDrug('+i+')">✏ تعديل الاسم</button></td></tr>';
-   }).join("")+'</tbody></table>';
+     const co=r.company?'<b style="color:#1c6b45">'+epiEsc(r.company)+'</b>':'<span style="color:#b00020">بدون شركة</span>';
+     return '<div style="border:1px solid #dde3dd;border-radius:10px;padding:10px;margin-bottom:8px;background:#fff">'+
+       '<div style="font-weight:700;font-size:15px">'+epiEsc(label)+'</div>'+alt+
+       '<div class="small" style="margin:4px 0 8px;color:#555">🏷 الشركة: '+co+' &nbsp;|&nbsp; 📦 العبوة: '+epiEsc(r.pack||"—")+' &nbsp;|&nbsp; 🧾 '+r.visits+' زيارة</div>'+
+       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" style="flex:1" onclick="setDrugCompany('+i+')">🏷 '+(r.company?'تغيير الشركة':'اكتب الشركة')+'</button><button class="btn" style="flex:1" onclick="renameDrug('+i+')">✏ تعديل الاسم</button></div>'+
+     '</div>';
+   }).join("");
+}
+/* كتابة/تغيير شركة صنف واحد: بتتسجّل في الكتالوج وفي كل زياراته القديمة */
+async function setDrugCompany(i){
+  const r=__drugMgrRows[i]; if(!r) return;
+  const label=Object.keys(r.variants).sort((a,b)=>(r.variants[b]||0)-(r.variants[a]||0))[0];
+  const input=prompt("اسم الشركة للصنف «"+label+"»:\n(هتتسجّل في الكتالوج وفي كل زياراته القديمة)",r.company||"");
+  if(input===null) return;
+  const company=input.trim().replace(/\s+/g," ");
+  if(!company){ alert("الاسم فاضي."); return; }
+  const matches=n=>(n||"").trim().toLowerCase()===r.key;
+  let empty=0, other=0;
+  (STATE.visits||[]).forEach(v=>(v.medications||[]).forEach(m=>{ if(!matches(m.drug)) return; if(!m.company) empty++; else if(normCo(m.company)!==normCo(company)) other++; }));
+  let overwrite=false;
+  if(other) overwrite=confirm("فيه "+other+" سطر مكتوب فيهم شركة تانية.\nاستبدلهم كمان بـ«"+company+"»؟\n\nموافق = استبدال الكل\nإلغاء = املأ الفاضي بس ("+empty+")");
+  const st=document.getElementById("drugMgrStatus"); window.__drugMgrBusy=true;
+  try{
+    st.textContent="⏳ جاري الحفظ…";
+    const ops=[]; let n=0;
+    (STATE.visits||[]).forEach(v=>{
+      let ch=false;
+      const meds=(v.medications||[]).map(m=>{ if(matches(m.drug) && (!m.company || (overwrite && normCo(m.company)!==normCo(company)))){ ch=true; n++; return {...m,company}; } return m; });
+      if(ch) ops.push({ref:fs.collection("visits").doc(v.id), data:{medications:meds}});
+    });
+    for(let k=0;k<ops.length;k+=400){ const b=fs.batch(); ops.slice(k,k+400).forEach(o=>b.update(o.ref,o.data)); await b.commit(); }
+    const cat=PACK_CATALOG[r.key];
+    if(cat&&cat.id) await fs.collection("packCatalog").doc(cat.id).update({company});
+    else await fs.collection("packCatalog").add({name:label, pack:r.pack||"", company, createdAt:new Date().toISOString()});
+    st.innerHTML='<span style="color:#1d6b3f">✅ تم: «'+epiEsc(label)+'» ← '+epiEsc(company)+' ('+n+' سطر قديم).</span>';
+  }catch(e){
+    st.innerHTML='<span style="color:#b00020">⚠ تعذّر الحفظ: '+epiEsc(e.message||e)+'</span>';
+  }finally{ window.__drugMgrBusy=false; setTimeout(renderDrugManager,600); }
 }
 /* تعبئة الشركة في السجلات القديمة: لكل صنف شركته معروفة (من الكتالوج أو من زياراته) نملأ الخانات الفاضية فقط، ومنغيّرش أي شركة مكتوبة */
 async function backfillCompanies(){
