@@ -678,6 +678,7 @@
       <div class="small" style="color:#777;margin-bottom:8px">
         لتصحيح غلطة في كتابة اسم دواء، أو دمج صنفين مكررين (مثلاً "أموكسي" و"اموكسي"). التعديل بيتطبّق على <b>الكتالوج الثابت وكل الزيارات القديمة</b> اللي فيها الاسم ده. لو الاسم الجديد موجود فعلًا بيتم الدمج. الروشتات القديمة المطبوعة مش بتتأثر، لكن اللي هيتطبع بعد كده هيطلع بالاسم الجديد.
       </div>
+      <button class="btn pri" style="margin-bottom:8px" onclick="backfillCompanies()">🏷 تعبئة اسم الشركة في السجلات القديمة</button>
       <input id="drugMgrSearch" placeholder="🔍 ابحث عن صنف…" oninput="renderDrugManager()" style="width:100%;margin-bottom:8px">
       <div id="drugMgrList" style="overflow-x:auto"></div>
       <div id="drugMgrStatus" class="small" style="margin-top:6px"></div>
@@ -5438,6 +5439,45 @@ function renderDrugManager(){
      const alt=names.length>1?'<div class="small" style="color:#b26a00">⚠ مكتوب بأشكال: '+names.map(epiEsc).join(" | ")+'</div>':"";
      return '<tr style="border-bottom:1px solid #eee"><td style="padding:6px">'+epiEsc(label)+alt+'</td><td style="padding:6px;text-align:center">'+r.visits+'</td><td style="padding:6px;text-align:center">'+epiEsc(r.pack||"—")+'</td><td style="padding:6px;text-align:center">'+epiEsc(r.company||"—")+'</td><td style="padding:6px;text-align:center"><button class="btn" onclick="renameDrug('+i+')">✏ تعديل الاسم</button></td></tr>';
    }).join("")+'</tbody></table>';
+}
+/* تعبئة الشركة في السجلات القديمة: لكل صنف شركته معروفة (من الكتالوج أو من زياراته) نملأ الخانات الفاضية فقط، ومنغيّرش أي شركة مكتوبة */
+async function backfillCompanies(){
+  if(window.__drugMgrBusy) return;
+  const st=document.getElementById("drugMgrStatus");
+  const info={}; // key -> {name, cos:{normCo:{name,date}}, empty:0}
+  const get=n=>{ const k=n.trim().toLowerCase(); return info[k]||(info[k]={name:n.trim(), cos:{}, empty:0}); };
+  Object.values(PACK_CATALOG||{}).forEach(c=>{ if(c.name&&c.company){ const e=get(c.name); const k=normCo(c.company); if(k) e.cos[k]={name:String(c.company).trim(), date:"9999"}; } });
+  (STATE.visits||[]).forEach(v=>(v.medications||[]).forEach(m=>{
+    const n=(m.drug||"").trim(); if(!n) return; const e=get(n);
+    if(m.company){ const k=normCo(m.company); if(k && (!e.cos[k]||e.cos[k].date<(v.date||""))) { if(!e.cos[k]||e.cos[k].date!=="9999") e.cos[k]={name:String(m.company).trim(), date:v.date||""}; } }
+    else e.empty++;
+  }));
+  const plan=[], skipped=[];
+  Object.values(info).forEach(e=>{
+    if(!e.empty) return;
+    const list=Object.values(e.cos);
+    if(list.length===1) plan.push({key:e.name.toLowerCase(), name:e.name, company:list[0].name, n:e.empty});
+    else if(list.length>1) skipped.push(e.name+" ("+list.map(x=>x.name).join(" / ")+")");
+  });
+  if(!plan.length){ alert("مفيش سجلات قديمة محتاجة تعبئة"+(skipped.length?"\n\nأصناف أكتر من شركة (محتاجة قرارك يدوي):\n"+skipped.join("\n"):".")); return; }
+  const total=plan.reduce((a,x)=>a+x.n,0);
+  const msg="هتتعبّى الشركة في "+total+" سطر دواء قديم (الخانات الفاضية بس، ومفيش شركة مكتوبة هتتغيّر):\n\n"+plan.map(x=>"• "+x.name+" ← "+x.company+" ("+x.n+")").join("\n")+(skipped.length?"\n\nمتخطّي (أكتر من شركة):\n"+skipped.join("\n"):"")+"\n\nمتأكد؟";
+  if(!confirm(msg)) return;
+  window.__drugMgrBusy=true;
+  try{
+    st.textContent="⏳ جاري التعبئة…";
+    const byKey={}; plan.forEach(x=>byKey[x.key]=x.company);
+    const ops=[];
+    (STATE.visits||[]).forEach(v=>{
+      let ch=false;
+      const meds=(v.medications||[]).map(m=>{ const k=(m.drug||"").trim().toLowerCase(); if(!m.company && byKey[k]){ ch=true; return {...m, company:byKey[k]}; } return m; });
+      if(ch) ops.push({ref:fs.collection("visits").doc(v.id), data:{medications:meds}});
+    });
+    for(let k=0;k<ops.length;k+=400){ const b=fs.batch(); ops.slice(k,k+400).forEach(o=>b.update(o.ref,o.data)); await b.commit(); }
+    st.innerHTML='<span style="color:#1d6b3f">✅ تمت التعبئة في '+total+' سطر ('+ops.length+' زيارة).</span>';
+  }catch(e){
+    st.innerHTML='<span style="color:#b00020">⚠ تعذّرت التعبئة: '+epiEsc(e.message||e)+'</span>';
+  }finally{ window.__drugMgrBusy=false; setTimeout(renderDrugManager,600); }
 }
 async function renameDrug(i){
   const r=__drugMgrRows[i]; if(!r) return;
