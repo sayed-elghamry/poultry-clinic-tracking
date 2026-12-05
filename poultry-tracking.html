@@ -674,16 +674,6 @@
       <div id="consumptionResults"></div>
     </div>
     <div class="card">
-      <h2>🛠 إدارة أسماء الأصناف (تصحيح / دمج)</h2>
-      <div class="small" style="color:#777;margin-bottom:8px">
-        لتصحيح غلطة في كتابة اسم دواء، أو دمج صنفين مكررين (مثلاً "أموكسي" و"اموكسي"). التعديل بيتطبّق على <b>الكتالوج الثابت وكل الزيارات القديمة</b> اللي فيها الاسم ده. لو الاسم الجديد موجود فعلًا بيتم الدمج. الروشتات القديمة المطبوعة مش بتتأثر، لكن اللي هيتطبع بعد كده هيطلع بالاسم الجديد.
-      </div>
-      <button class="btn pri" style="margin-bottom:8px" onclick="backfillCompanies()">🏷 تعبئة اسم الشركة في السجلات القديمة</button>
-      <input id="drugMgrSearch" placeholder="🔍 ابحث عن صنف…" oninput="renderDrugManager()" style="width:100%;margin-bottom:8px">
-      <div id="drugMgrList" style="overflow-x:auto"></div>
-      <div id="drugMgrStatus" class="small" style="margin-top:6px"></div>
-    </div>
-    <div class="card">
       <h2>💉 استهلاك التحصينات خلال شهر</h2>
       <div class="small" style="color:#777;margin-bottom:8px">
         بيجمع التحصينات المسجَّلة في الزيارات: عدد المرات، وإجمالي الطيور، وعدد الزجاجات المطلوبة (من حجم الزجاجة المكتوب في خانة الجرعة، مثال "1000 جرعة"). سيب الاسم والشركة فاضيين لتشوف كل التحصينات، أو اكتب شركة لتشوف مسحوباتها.
@@ -695,6 +685,16 @@
         <div class="field" style="align-self:end"><button class="btn pri" style="width:100%" onclick="runVaccConsumption()">🔍 احسب</button></div>
       </div>
       <div id="vaccConsResults"></div>
+    </div>
+    <div class="card">
+      <h2>🛠 إدارة أسماء الأصناف (تصحيح / دمج)</h2>
+      <div class="small" style="color:#777;margin-bottom:8px">
+        لتصحيح غلطة في كتابة اسم دواء، أو دمج صنفين مكررين (مثلاً "أموكسي" و"اموكسي"). التعديل بيتطبّق على <b>الكتالوج الثابت وكل الزيارات القديمة</b> اللي فيها الاسم ده. لو الاسم الجديد موجود فعلًا بيتم الدمج. الروشتات القديمة المطبوعة مش بتتأثر، لكن اللي هيتطبع بعد كده هيطلع بالاسم الجديد.
+      </div>
+      <button class="btn pri" style="margin-bottom:8px" onclick="backfillCompanies()">🏷 تعبئة اسم الشركة في السجلات القديمة</button>
+      <input id="drugMgrSearch" placeholder="🔍 ابحث عن صنف…" oninput="renderDrugManager()" style="width:100%;margin-bottom:8px">
+      <div id="drugMgrList" style="overflow-x:auto"></div>
+      <div id="drugMgrStatus" class="small" style="margin-top:6px"></div>
     </div>
     <div class="card">
       <h2>🛠 شركات التحصينات</h2>
