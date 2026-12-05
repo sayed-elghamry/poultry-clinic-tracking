@@ -683,6 +683,26 @@
       <div id="drugMgrList" style="overflow-x:auto"></div>
       <div id="drugMgrStatus" class="small" style="margin-top:6px"></div>
     </div>
+    <div class="card">
+      <h2>💉 استهلاك التحصينات خلال شهر</h2>
+      <div class="small" style="color:#777;margin-bottom:8px">
+        بيجمع التحصينات المسجَّلة في الزيارات: عدد المرات، وإجمالي الطيور، وعدد الزجاجات المطلوبة (من حجم الزجاجة المكتوب في خانة الجرعة، مثال "1000 جرعة"). سيب الاسم والشركة فاضيين لتشوف كل التحصينات، أو اكتب شركة لتشوف مسحوباتها.
+      </div>
+      <div class="grid3">
+        <div class="field"><label>اسم التحصين</label><input id="vcons_brand" list="vaccBrandSuggestions" placeholder="كل التحصينات…"></div>
+        <div class="field"><label>اسم الشركة (اختياري)</label><input id="vcons_company" list="companySuggestions" placeholder="كل مسحوبات الشركة…"></div>
+        <div class="field"><label>الشهر</label><input id="vcons_month" type="month"></div>
+        <div class="field" style="align-self:end"><button class="btn pri" style="width:100%" onclick="runVaccConsumption()">🔍 احسب</button></div>
+      </div>
+      <div id="vaccConsResults"></div>
+    </div>
+    <div class="card">
+      <h2>🛠 شركات التحصينات</h2>
+      <div class="small" style="color:#777;margin-bottom:8px">اكتب شركة كل تحصين مرة واحدة، وهتتسجّل في زياراته القديمة الفاضية وتتملّي تلقائيًا في الزيارات الجديدة.</div>
+      <button class="btn pri" style="margin-bottom:8px" onclick="backfillVaccCompanies()">🏷 تعبئة اسم الشركة في تحصينات الزيارات القديمة</button>
+      <div id="vaccMgrList"></div>
+      <div id="vaccMgrStatus" class="small" style="margin-top:6px"></div>
+    </div>
   </div>
 
   <!-- ============ TAB: FEED FORMULATION (حاسبة تكوين بسيطة أصلية بالبرنامج — مفيش ملف منفصل ولا iframe) ============ -->
@@ -3115,7 +3135,7 @@ function showTab(name){
   }
   if(name==="serologyanalysis") populateSerologyClientSelect();
   if(name==="epidemiology") renderEpiAnalysis();
-  if(name==="consumption") renderDrugManager();
+  if(name==="consumption") { renderDrugManager(); renderVaccManager(); }
 }
 /* ---------------------- تذكير التقويم لميعاد المتابعة (.ics قابل للإضافة لأي تقويم على الموبايل/الكمبيوتر) ---------------------- */
 function downloadVisitReminderICS(dateStr, title, note){
@@ -5514,6 +5534,107 @@ async function backfillCompanies(){
     st.innerHTML='<span style="color:#b00020">⚠ تعذّرت التعبئة: '+epiEsc(e.message||e)+'</span>';
   }finally{ window.__drugMgrBusy=false; setTimeout(renderDrugManager,600); }
 }
+/* ---------------------- استهلاك التحصينات + شركاتها ---------------------- */
+function vaccKey(vc){ return String((vc&&(vc.brand||vc.name))||"").trim().toLowerCase(); }
+function vaccVialDoses(vc){ const m=String((vc&&vc.dose)||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/(\d[\d,]*)\s*(?:جرع|dose)/i); return m?(parseInt(m[1].replace(/,/g,""),10)||0):0; }
+function vaccBirdsOf(v){ const f=(STATE.flocks||[]).find(x=>x.id===v.flockId); return parseInt(v.birdCount,10)||parseInt(f&&f.birdCountInitial,10)||0; }
+function computeVaccConsumption(month, brandQ, company){
+  const [y,mo]=month.split("-"); const bq=normCo(brandQ); const fc=normCo(company);
+  const out={};
+  (STATE.visits||[]).forEach(v=>{
+    if(!v.date) return; const p=v.date.split("-"); if(p[0]!==y||p[1]!==mo) return;
+    (v.vaccinesPrescribed||[]).forEach(vc=>{
+      const name=String(vc.brand||vc.name||"").trim(); if(!name) return;
+      if(bq && normCo(name).indexOf(bq)<0) return;
+      if(fc){ const c=normCo(vc.company); if(!c||c.indexOf(fc)<0) return; }
+      const g=out[vaccKey(vc)]||(out[vaccKey(vc)]={name, companies:{}, uses:0, birds:0, noBirds:0, vials:{}});
+      if(vc.company){ const k=normCo(vc.company); if(!g.companies[k]) g.companies[k]=String(vc.company).trim(); }
+      g.uses++;
+      const b=vaccBirdsOf(v); if(b) g.birds+=b; else g.noBirds++;
+      const vd=vaccVialDoses(vc); const vk=vd||0;
+      const vg=g.vials[vk]||(g.vials[vk]={birds:0,count:0}); vg.birds+=b; vg.count++;
+    });
+  });
+  return Object.values(out).sort((a,b)=>a.name.localeCompare(b.name,"ar"));
+}
+function runVaccConsumption(){
+  const host=document.getElementById("vaccConsResults");
+  const month=document.getElementById("vcons_month").value;
+  const brand=document.getElementById("vcons_brand").value.trim();
+  const company=document.getElementById("vcons_company").value.trim();
+  if(!month){ host.innerHTML='<div class="small" style="color:#b00">اختَر الشهر.</div>'; return; }
+  const list=computeVaccConsumption(month,brand,company);
+  if(!list.length){ host.innerHTML='<div class="small" style="color:#777;margin-top:10px">مفيش تحصينات مسجَّلة'+(company?' لشركة «'+epiEsc(company)+'»':'')+' خلال الشهر ده.</div>'; return; }
+  const rows=list.map(g=>{
+    const keys=Object.keys(g.vials); const span=Math.max(1,keys.length);
+    const head='<td rowspan="'+span+'" style="font-weight:700;vertical-align:middle">'+epiEsc(g.name)+'</td>'+
+      '<td rowspan="'+span+'" style="font-size:12px;color:#555;vertical-align:middle">'+(epiEsc(Object.values(g.companies).join("، "))||"—")+'</td>'+
+      '<td rowspan="'+span+'" style="text-align:center;vertical-align:middle">'+g.uses+'</td>';
+    return keys.map((k,i)=>{
+      const vg=g.vials[k]; const size=parseInt(k,10);
+      const need=size&&vg.birds?Math.ceil(vg.birds/size):null;
+      return '<tr>'+(i===0?head:'')+
+        '<td style="text-align:center;font-weight:700;font-size:15px;color:#1c4f8a">'+(vg.birds?vg.birds.toLocaleString("en-US"):"—")+'</td>'+
+        '<td style="text-align:center;font-size:12px">'+(size?size.toLocaleString("en-US")+' جرعة':'<span style="color:#b26a00">غير مكتوب</span>')+'</td>'+
+        '<td style="text-align:center;font-weight:700;color:#1c6b45">'+(need!=null?need+' زجاجة':'—')+'</td></tr>';
+    }).join("");
+  }).join("");
+  host.innerHTML='<div style="margin-top:14px"><div class="small" style="color:#555;margin-bottom:6px">'+(company?'🏷 تحصينات شركة «<b>'+epiEsc(company)+'</b>» — ':'')+'عدد الأصناف: <b>'+list.length+'</b> — عدد الطيور من عدد الزيارة (أو العدد الابتدائي للدورة). لو حجم الزجاجة «غير مكتوب» اكتبه في خانة الجرعة (مثال: 1000 جرعة).</div>'+
+    '<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th>التحصين</th><th>الشركة</th><th>عدد المرات</th><th>إجمالي الطيور</th><th>حجم الزجاجة</th><th>عدد الزجاجات</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+}
+let __vaccMgrRows=[];
+function renderVaccManager(){
+  const box=document.getElementById("vaccMgrList"); if(!box) return;
+  const map={};
+  (STATE.visits||[]).forEach(v=>{ const seen=new Set(); (v.vaccinesPrescribed||[]).forEach(vc=>{ const k=vaccKey(vc); if(!k) return;
+    const e=map[k]||(map[k]={key:k,name:String(vc.brand||vc.name).trim(),visits:0,company:"",date:""});
+    if(!seen.has(k)){ e.visits++; seen.add(k); }
+    if(vc.company && (v.date||"")>=e.date){ e.company=vc.company; e.date=v.date||""; } }); });
+  const rows=Object.values(map).sort((a,b)=>a.name.localeCompare(b.name,"ar")); __vaccMgrRows=rows;
+  if(!rows.length){ box.innerHTML='<div class="small" style="color:#999">مفيش تحصينات مسجَّلة.</div>'; return; }
+  box.innerHTML=rows.map((r,i)=>'<div style="border:1px solid #dde3dd;border-radius:10px;padding:10px;margin-bottom:8px;background:#fff"><div style="font-weight:700;font-size:15px">'+epiEsc(r.name)+'</div>'+
+    '<div class="small" style="margin:4px 0 8px;color:#555">🏷 الشركة: '+(r.company?'<b style="color:#1c6b45">'+epiEsc(r.company)+'</b>':'<span style="color:#b00020">بدون شركة</span>')+' &nbsp;|&nbsp; 🧾 '+r.visits+' زيارة</div>'+
+    '<button class="btn pri" style="width:100%" onclick="setVaccCompany('+i+')">🏷 '+(r.company?'تغيير الشركة':'اكتب الشركة')+'</button></div>').join("");
+}
+async function __saveVaccCompanies(byKey, overwrite){
+  const ops=[]; let n=0;
+  (STATE.visits||[]).forEach(v=>{ let ch=false;
+    const vs=(v.vaccinesPrescribed||[]).map(vc=>{ const c=byKey[vaccKey(vc)]; if(c && (!vc.company || (overwrite && normCo(vc.company)!==normCo(c)))){ ch=true; n++; return {...vc,company:c}; } return vc; });
+    if(ch) ops.push({ref:fs.collection("visits").doc(v.id), data:{vaccinesPrescribed:vs}}); });
+  for(let k=0;k<ops.length;k+=400){ const b=fs.batch(); ops.slice(k,k+400).forEach(o=>b.update(o.ref,o.data)); await b.commit(); }
+  return {n,visits:ops.length};
+}
+async function setVaccCompany(i){
+  const r=__vaccMgrRows[i]; if(!r||window.__vaccMgrBusy) return;
+  const input=prompt("اسم الشركة للتحصين «"+r.name+"»:\n(هتتسجّل في كل زياراته القديمة الفاضية)",r.company||"");
+  if(input===null) return; const company=input.trim().replace(/\s+/g," ");
+  if(!company){ alert("الاسم فاضي."); return; }
+  let other=0,empty=0; (STATE.visits||[]).forEach(v=>(v.vaccinesPrescribed||[]).forEach(vc=>{ if(vaccKey(vc)!==r.key) return; if(!vc.company) empty++; else if(normCo(vc.company)!==normCo(company)) other++; }));
+  const overwrite=other?confirm("فيه "+other+" سطر مكتوب فيهم شركة تانية.\nاستبدلهم كمان بـ«"+company+"»؟\n\nموافق = استبدال الكل\nإلغاء = املأ الفاضي بس ("+empty+")"):false;
+  const st=document.getElementById("vaccMgrStatus"); window.__vaccMgrBusy=true;
+  try{ st.textContent="⏳ جاري الحفظ…"; const o={}; o[r.key]=company; const res=await __saveVaccCompanies(o,overwrite);
+    st.innerHTML='<span style="color:#1d6b3f">✅ تم: «'+epiEsc(r.name)+'» ← '+epiEsc(company)+' ('+res.n+' سطر قديم).</span>';
+  }catch(e){ st.innerHTML='<span style="color:#b00020">⚠ تعذّر الحفظ: '+epiEsc(e.message||e)+'</span>'; }
+  finally{ window.__vaccMgrBusy=false; setTimeout(()=>{ try{buildVaccIndex();}catch(e){} renderVaccManager(); },600); }
+}
+async function backfillVaccCompanies(){
+  if(window.__vaccMgrBusy) return; const st=document.getElementById("vaccMgrStatus");
+  const info={};
+  (STATE.visits||[]).forEach(v=>(v.vaccinesPrescribed||[]).forEach(vc=>{ const k=vaccKey(vc); if(!k) return;
+    const e=info[k]||(info[k]={name:String(vc.brand||vc.name).trim(),cos:{},empty:0});
+    if(vc.company){ const c=normCo(vc.company); if(c&&!e.cos[c]) e.cos[c]=String(vc.company).trim(); } else e.empty++; }));
+  const plan=[],skipped=[];
+  Object.keys(info).forEach(k=>{ const e=info[k]; if(!e.empty) return; const l=Object.values(e.cos);
+    if(l.length===1) plan.push({key:k,name:e.name,company:l[0],n:e.empty}); else if(l.length>1) skipped.push(e.name+" ("+l.join(" / ")+")"); });
+  if(!plan.length){ alert("مفيش تحصينات قديمة محتاجة تعبئة"+(skipped.length?"\n\nأكتر من شركة (قرارك يدوي):\n"+skipped.join("\n"):".")); return; }
+  const total=plan.reduce((a,x)=>a+x.n,0);
+  if(!confirm("هتتعبّى الشركة في "+total+" سطر تحصين قديم (الفاضي بس):\n\n"+plan.map(x=>"• "+x.name+" ← "+x.company+" ("+x.n+")").join("\n")+(skipped.length?"\n\nمتخطّي (أكتر من شركة):\n"+skipped.join("\n"):"")+"\n\nمتأكد؟")) return;
+  window.__vaccMgrBusy=true;
+  try{ st.textContent="⏳ جاري التعبئة…"; const o={}; plan.forEach(x=>o[x.key]=x.company); const res=await __saveVaccCompanies(o,false);
+    st.innerHTML='<span style="color:#1d6b3f">✅ تمت التعبئة في '+res.n+' سطر ('+res.visits+' زيارة).</span>';
+  }catch(e){ st.innerHTML='<span style="color:#b00020">⚠ تعذّرت التعبئة: '+epiEsc(e.message||e)+'</span>'; }
+  finally{ window.__vaccMgrBusy=false; setTimeout(()=>{ try{buildVaccIndex();}catch(e){} renderVaccManager(); },600); }
+}
 async function renameDrug(i){
   const r=__drugMgrRows[i]; if(!r) return;
   const oldLabel=Object.keys(r.variants).sort((a,b)=>(r.variants[b]||0)-(r.variants[a]||0))[0];
@@ -5567,6 +5688,7 @@ function buildCompanySuggestions(){
   const set=new Set();
   Object.values(PACK_CATALOG||{}).forEach(e=>{ if(e.company) set.add(e.company.trim()); });
   Object.values(DRUG_INDEX||{}).forEach(e=>{ if(e.company) set.add(e.company.trim()); });
+  Object.values(VACC_INDEX||{}).forEach(e=>{ if(e.company) set.add(e.company.trim()); });
   const dl=document.getElementById("companySuggestions");
   if(dl) dl.innerHTML=[...set].filter(Boolean).sort((a,b)=>a.localeCompare(b,"ar")).map(c=>`<option value="${c.replace(/"/g,"&quot;")}">`).join("");
 }
@@ -6130,7 +6252,7 @@ function buildVaccIndex(){
   const idx={};
   VACC_CATALOG_SEED.forEach(vc=>{
     const brand=(vc.brand||"").trim(); if(!brand) return;
-    idx[brand.toLowerCase()]={brand, valency:vc.valency||"", liveKilled:vc.liveKilled||"", diseases:vc.diseases||[], dose:vc.dose||"", route:vc.route||"", lastDate:""};
+    idx[brand.toLowerCase()]={brand, valency:vc.valency||"", liveKilled:vc.liveKilled||"", diseases:vc.diseases||[], dose:vc.dose||"", route:vc.route||"", company:vc.company||"", lastDate:""};
   });
   STATE.visits.forEach(v=>{
     (v.vaccinesPrescribed||[]).forEach(vc=>{
@@ -6138,11 +6260,13 @@ function buildVaccIndex(){
       const key=brand.toLowerCase();
       const existing=idx[key];
       if(!existing || (v.date||"")>=(existing.lastDate||"")){
-        idx[key]={brand, valency:vc.valency||"", liveKilled:vc.liveKilled||"", diseases:vc.diseases||[], dose:vc.dose||"", route:vc.route||"", lastDate:v.date||""};
-      }
+        idx[key]={brand, valency:vc.valency||"", liveKilled:vc.liveKilled||"", diseases:vc.diseases||[], dose:vc.dose||"", route:vc.route||"", company:vc.company||(existing&&existing.company)||"", lastDate:v.date||""};
+      }else if(!existing.company && vc.company){ existing.company=vc.company; }
     });
   });
   VACC_INDEX=idx;
+  try{ buildCompanySuggestions(); }catch(e){}
+  try{ const cp=document.getElementById("tab-consumption"); if(cp && cp.classList.contains("active") && !window.__vaccMgrBusy) renderVaccManager(); }catch(e){}
   const dl=document.getElementById("vaccBrandSuggestions");
   if(dl) dl.innerHTML=Object.values(idx).map(e=>`<option value="${e.brand}">`).join("");
 }
@@ -6177,7 +6301,10 @@ function addVaccRow(prefill){
       <div class="field"><label>طريقة التحصين</label><select class="vc_route">${routeOptions}</select></div>
       <div class="field" style="grid-column:span 2"><label>الجرعة / تعريف مختصر</label><input class="vc_dose" placeholder="مثال: 1000 جرعة/زجاجة تُذاب في مياه الشرب"></div>
     </div>
-    <div class="field" style="margin-top:6px;max-width:220px"><label>عمر الأيام (يُكتب كل مرة يدويًا)</label><input class="vc_when" placeholder="مثال: يوم 12"></div>
+    <div class="grid3" style="margin-top:6px">
+      <div class="field"><label>عمر الأيام (يُكتب كل مرة يدويًا)</label><input class="vc_when" placeholder="مثال: يوم 12"></div>
+      <div class="field" style="grid-column:span 2"><label>🏷 الشركة (داخلي — مش بيظهر في الروشتة)</label><input class="vc_company" list="companySuggestions" placeholder="اسم الشركة المنتجة / الموزّع" autocomplete="off"></div>
+    </div>
     <div class="row" style="margin-top:8px;justify-content:flex-end">
       <button class="btn sm danger" onclick="document.getElementById('${id}').remove()">🗑 حذف التحصين</button>
     </div>`;
@@ -6189,6 +6316,7 @@ function addVaccRow(prefill){
   if(prefill.route) row.querySelector(".vc_route").value=prefill.route;
   if(prefill.dose) row.querySelector(".vc_dose").value=prefill.dose;
   if(prefill.when) row.querySelector(".vc_when").value=prefill.when;
+  if(prefill.company) row.querySelector(".vc_company").value=prefill.company;
   (prefill.diseases||[]).forEach(d=>{
     const dId=typeof d==="string"?d:d.id;
     const strain=typeof d==="string"?"":(d.strain||"");
@@ -6213,6 +6341,7 @@ function onVaccBrandInput(rowId){
   if(lkEl && !lkEl.value) lkEl.value=hit.liveKilled;
   if(routeEl && !routeEl.value) routeEl.value=hit.route;
   if(doseEl && !doseEl.value.trim()) doseEl.value=hit.dose;
+  const coEl=row.querySelector(".vc_company"); if(coEl && !coEl.value.trim() && hit.company) coEl.value=hit.company;
   // ملحوظة: عمر الأيام (vc_when) لا يُملأ تلقائيًا أبدًا — يُكتب يدويًا كل زيارة
   (hit.diseases||[]).forEach(d=>{
     const dId=typeof d==="string"?d:d.id;
@@ -6243,7 +6372,8 @@ function collectVaccs(){
       name: diseaseLabels.join(" + ") || r.querySelector(".vc_brand").value.trim(),
       dose: r.querySelector(".vc_dose").value.trim(),
       route: r.querySelector(".vc_route").value,
-      when: r.querySelector(".vc_when").value.trim()
+      when: r.querySelector(".vc_when").value.trim(),
+      company: (r.querySelector(".vc_company")||{value:""}).value.trim()
     };
   }).filter(v=>v.brand || v.name);
 }
@@ -7469,7 +7599,7 @@ function editVisit(id){
   });
   document.getElementById("vaccRows").innerHTML=""; vaccCount=0;
   (v.vaccinesPrescribed||[]).forEach(vc=>{
-    addVaccRow({brand:vc.brand||vc.name, valency:vc.valency, liveKilled:vc.liveKilled, route:vc.route, dose:vc.dose, when:vc.when, diseases:vc.diseases});
+    addVaccRow({brand:vc.brand||vc.name, valency:vc.valency, liveKilled:vc.liveKilled, route:vc.route, dose:vc.dose, when:vc.when, diseases:vc.diseases, company:vc.company});
   });
   document.getElementById("pendingMedResponses").innerHTML="";
 }
