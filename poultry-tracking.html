@@ -256,6 +256,22 @@
       <h2>🕘 آخر الزيارات المسجَّلة</h2>
       <div id="dashRecent"></div>
     </div>
+    <div class="card">
+      <h2>📊 تقرير الشهر المجمّع (PDF)</h2>
+      <div class="small" style="color:#777;margin-bottom:8px">ملخّص الشهر + جدول كل الزيارات دايمًا، وتزوّد الأقسام اللي تحتاجها بالعلامات.</div>
+      <div class="grid3">
+        <div class="field"><label>الشهر</label><input id="mr_month" type="month"></div>
+        <div class="field"><label>العميل (اختياري)</label><select id="mr_client"><option value="">كل العملاء</option></select></div>
+        <div class="field" style="align-self:end"><button class="btn pri" style="width:100%" onclick="exportMonthlyReportPDF()">📄 اطلع التقرير</button></div>
+      </div>
+      <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px">
+        <label><input type="checkbox" id="mr_o_meds"> مسحوبات كل عميل (أدوية وتحصينات)</label>
+        <label><input type="checkbox" id="mr_o_follow"> المتابعات المعلّقة</label>
+        <label><input type="checkbox" id="mr_o_top"> أعلى العملاء زيارةً</label>
+        <label><input type="checkbox" id="mr_o_co"> تفصيل الشركات</label>
+        <label><input type="checkbox" id="mr_o_prev"> مقارنة بالشهر السابق</label>
+      </div>
+    </div>
   </div>
 
   <!-- ============ TAB: CLIENTS ============ -->
@@ -3133,7 +3149,7 @@ function showTab(name){
     if(pnl && name!=="newvisit") pnl.classList.remove("open");
   }
   if(name==="openflocks") renderOpenFlocks();
-  if(name==="dashboard") renderDashboard();
+  if(name==="dashboard"){ renderDashboard(); try{ initMonthlyReportUI(); }catch(e){} }
   if(name==="feedmix" && document.getElementById("feedmixBody").children.length===0){
     addFeedRow("ذرة صفراء",60);
     addFeedRow("كسب فول الصويا 44%",30);
@@ -5543,11 +5559,12 @@ async function backfillCompanies(){
 function vaccKey(vc){ return String((vc&&(vc.brand||vc.name))||"").trim().toLowerCase(); }
 function vaccVialDoses(vc){ const m=String((vc&&vc.dose)||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/(\d[\d,]*)\s*(?:جرع|dose)/i); return m?(parseInt(m[1].replace(/,/g,""),10)||0):0; }
 function vaccBirdsOf(v){ const f=(STATE.flocks||[]).find(x=>x.id===v.flockId); return parseInt(v.birdCount,10)||parseInt(f&&f.birdCountInitial,10)||0; }
-function computeVaccConsumption(month, brandQ, company){
+function computeVaccConsumption(month, brandQ, company, clientId){
   const [y,mo]=month.split("-"); const bq=normCo(brandQ); const fc=normCo(company);
   const out={};
   (STATE.visits||[]).forEach(v=>{
     if(!v.date) return; const p=v.date.split("-"); if(p[0]!==y||p[1]!==mo) return;
+    if(clientId && v.clientId!==clientId) return;
     (v.vaccinesPrescribed||[]).forEach(vc=>{
       const name=String(vc.brand||vc.name||"").trim(); if(!name) return;
       if(bq && normCo(name).indexOf(bq)<0) return;
@@ -5950,7 +5967,7 @@ function computeMonthlyConsumption(drugName, yearMonth, company){
   return entries;
 }
 // كل الأصناف المنصرفة خلال شهر معيّن مجمّعة مع بعض (بدل ما تدوّر على كل صنف لوحده) — لكل صنف: إجمالي الكمية حسب كل عبوة اتكتبت بيها، وعدد العبوات المطلوبة
-function computeAllDrugsMonthlyConsumption(yearMonth, company){
+function computeAllDrugsMonthlyConsumption(yearMonth, company, clientId){
   if(!yearMonth) return [];
   const [y,mo]=yearMonth.split("-");
   const byDrug={}; // key(lowercase) -> {displayName, visitCount, manualCount, packGroups:{packRaw:{base,family}}}
@@ -5958,6 +5975,7 @@ function computeAllDrugsMonthlyConsumption(yearMonth, company){
     if(!v.date) return;
     const parts=v.date.split("-");
     if(parts[0]!==y || parts[1]!==mo) return;
+    if(clientId && v.clientId!==clientId) return;
     (v.medications||[]).forEach(m=>{
       m=effMed(m); if(!m) return;
       const name=(m.drug||"").trim();
@@ -5980,59 +5998,137 @@ function computeAllDrugsMonthlyConsumption(yearMonth, company){
   return Object.values(byDrug).sort((a,b)=>a.displayName.localeCompare(b.displayName,"ar"));
 }
 /* ---------------------- مصدّر PDF عام لجدول (تقارير الاستهلاك الشهرية) ---------------------- */
-async function exportTablePDF(o){
+async function exportReportPDF(o){
+  // o: {title, subtitle:[..], filename, sections:[{heading, type:'kv', items:[[label,value]]} | {heading, type:'table', headers, widths, rows:[{cells,bold,colors,newGroup}], footer:[..]}], footer:[..]}
   try{
     try{ await rxReady(); }catch(e){}
     const logo=new Image(); logo.src=LOGO_B64; let logoOk=true;
     await Promise.race([new Promise(r=>{logo.onload=r;logo.onerror=()=>{logoOk=false;r();};}), new Promise(r=>setTimeout(()=>{logoOk=false;r();},4000))]);
     const sc=2.4, W=Math.round(210*sc*3.7795), H=Math.round(297*sc*3.7795), FF='RxCairo, Tahoma, Arial';
-    const mL=W*0.05, mR=W*0.95, TW=mR-mL, pages=[]; let cv,ctx,y;
-    const cols=o.widths.map(w=>w*TW); // العمود الأول (الأيمن) أولًا
+    const mL=W*0.05, mR=W*0.95, TW=mR-mL, pages=[]; let cv,ctx,y,cur=null,cols=null;
     const fnt=(px,b)=>`${b?"700 ":"400 "}${Math.round(px*sc)}px ${FF}`;
-    function wrap(text,w,px,b){ ctx.font=fnt(px,b); const out=[]; String(text==null?"":text).split("\n").forEach(part=>{ let ln=""; part.split(/\s+/).filter(Boolean).forEach(wd=>{ const t=ln?ln+" "+wd:wd; if(ctx.measureText(t).width>w && ln){ out.push(ln); ln=wd; } else ln=t; }); out.push(ln); }); return out; }
+    const lh=Math.round(18*sc), pad=Math.round(7*sc), px=12;
+    function wrap(text,w,size,b){ ctx.font=fnt(size,b); const out=[]; String(text==null?"":text).split("\n").forEach(part=>{ let ln=""; part.split(/\s+/).filter(Boolean).forEach(wd=>{ const t=ln?ln+" "+wd:wd; if(ctx.measureText(t).width>w && ln){ out.push(ln); ln=wd; } else ln=t; }); out.push(ln); }); return out; }
+    function drawHeader(){ if(!cur) return; const hh=Math.round(30*sc); ctx.fillStyle="#1c6b45"; ctx.fillRect(mL,y,TW,hh); ctx.fillStyle="#fff"; ctx.textAlign="center"; ctx.font=fnt(12,true);
+      let x=mR; cur.headers.forEach((h,i)=>{ ctx.fillText(h,x-cols[i]/2,y+hh*0.65); x-=cols[i]; }); y+=hh; }
     function newPage(first){
-      cv=document.createElement("canvas"); cv.width=W; cv.height=H; ctx=cv.getContext("2d");
-      ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H); ctx.direction="rtl"; y=H*0.025;
+      cv=document.createElement("canvas"); cv.width=W; cv.height=H; ctx=cv.getContext("2d"); ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H); ctx.direction="rtl"; y=H*0.025;
       if(first){
         const ls=W*0.10; if(logoOk){ try{ ctx.drawImage(logo,(W-ls)/2,y,ls,ls); }catch(e){} } y+=(logoOk?ls:0)+Math.round(10*sc);
         ctx.textAlign="center"; ctx.fillStyle="#1c6b45"; ctx.font=fnt(20,true); ctx.fillText(o.title,W/2,y+Math.round(18*sc)); y+=Math.round(30*sc);
-        ctx.fillStyle="#555"; ctx.font=fnt(13); (o.subtitle||[]).forEach(t=>{ ctx.fillText(t,W/2,y+Math.round(12*sc)); y+=Math.round(20*sc); });
-        y+=Math.round(8*sc);
-      }
-      drawHeader();
-    }
-    function drawHeader(){
-      const hh=Math.round(30*sc); ctx.fillStyle="#1c6b45"; ctx.fillRect(mL,y,TW,hh);
-      ctx.fillStyle="#fff"; ctx.textAlign="center"; ctx.font=fnt(12,true);
-      let x=mR; o.headers.forEach((h,i)=>{ ctx.fillText(h,x-cols[i]/2,y+hh*0.65); x-=cols[i]; }); y+=hh;
+        ctx.fillStyle="#555"; ctx.font=fnt(13); (o.subtitle||[]).forEach(t=>{ ctx.fillText(t,W/2,y+Math.round(12*sc)); y+=Math.round(20*sc); }); y+=Math.round(8*sc);
+      } else drawHeader();
     }
     function fin(){ pages.push(cv.toDataURL("image/jpeg",0.95)); }
+    function need(h){ if(y+h>H*0.94){ fin(); newPage(false); } }
     newPage(true);
-    const px=12, lh=Math.round(18*sc), pad=Math.round(7*sc); let band=false;
-    o.rows.forEach(r=>{
-      const cells=r.cells.map((c,i)=>wrap(c,cols[i]-2*pad,px,r.bold&&r.bold[i]));
-      const rh=Math.max(...cells.map(c=>c.length))*lh+2*pad;
-      if(y+rh>H*0.94){ fin(); newPage(false); }
-      if(r.newGroup) band=!band;
-      ctx.fillStyle=band?"#f1f6f2":"#fff"; ctx.fillRect(mL,y,TW,rh);
-      ctx.strokeStyle="#d5ddd7"; ctx.lineWidth=1; ctx.strokeRect(mL,y,TW,rh);
-      let x=mR;
-      cells.forEach((lines,i)=>{
-        if(i>0){ ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y+rh); ctx.stroke(); }
-        const b=r.bold&&r.bold[i]; ctx.font=fnt(px,b); ctx.fillStyle=(r.colors&&r.colors[i])||"#1a1a1a"; ctx.textAlign="center";
-        const top=y+(rh-lines.length*lh)/2;
-        lines.forEach((t,k)=>ctx.fillText(t,x-cols[i]/2,top+(k+0.78)*lh));
-        x-=cols[i];
-      });
-      y+=rh;
+    (o.sections||[]).forEach(sec=>{
+      cur=null;
+      if(sec.heading){ need(Math.round(60*sc)+(sec.type==='table'?Math.round(30*sc)+lh*2+2*pad:0)); y+=Math.round(10*sc); ctx.textAlign="right"; ctx.fillStyle="#1c6b45"; ctx.font=fnt(15,true); ctx.fillText(sec.heading,mR,y+Math.round(14*sc)); y+=Math.round(24*sc); ctx.strokeStyle="#1c6b45"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(mL,y); ctx.lineTo(mR,y); ctx.stroke(); ctx.lineWidth=1; y+=Math.round(8*sc); }
+      if(sec.type==="kv"){
+        const n=3, bw=TW/n, bh=Math.round(46*sc);
+        for(let i=0;i<sec.items.length;i+=n){ need(bh+8*sc);
+          sec.items.slice(i,i+n).forEach((it,k)=>{ const x=mR-(k+1)*bw;
+            ctx.fillStyle="#f1f6f2"; ctx.fillRect(x+4,y,bw-8,bh); ctx.strokeStyle="#d5ddd7"; ctx.strokeRect(x+4,y,bw-8,bh);
+            ctx.textAlign="center"; ctx.fillStyle="#555"; ctx.font=fnt(11); ctx.fillText(it[0],x+bw/2,y+bh*0.36);
+            ctx.fillStyle="#1c4f8a"; ctx.font=fnt(17,true); ctx.fillText(String(it[1]),x+bw/2,y+bh*0.82); });
+          y+=bh+Math.round(8*sc); }
+      } else if(sec.type==="table"){
+        cols=sec.widths.map(w=>w*TW);
+        if(!sec.rows.length){ ctx.textAlign="right"; ctx.fillStyle="#777"; ctx.font=fnt(12); ctx.fillText("— لا توجد بيانات —",mR,y+lh); y+=lh*1.5; cur=null; }
+        else{
+          need(Math.round(30*sc)+lh*2+2*pad); cur=sec; drawHeader(); let band=false;
+          sec.rows.forEach(r=>{
+            const cells=r.cells.map((c,i)=>wrap(c,cols[i]-2*pad,px,r.bold&&r.bold[i]));
+            const rh=Math.max(...cells.map(c=>c.length))*lh+2*pad; need(rh);
+            if(r.newGroup) band=!band;
+            ctx.fillStyle=band?"#f1f6f2":"#fff"; ctx.fillRect(mL,y,TW,rh); ctx.strokeStyle="#d5ddd7"; ctx.lineWidth=1; ctx.strokeRect(mL,y,TW,rh);
+            let x=mR;
+            cells.forEach((lines,i)=>{ if(i>0){ ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y+rh); ctx.stroke(); }
+              ctx.font=fnt(px,r.bold&&r.bold[i]); ctx.fillStyle=(r.colors&&r.colors[i])||"#1a1a1a"; ctx.textAlign="center";
+              const top=y+(rh-lines.length*lh)/2; lines.forEach((t,k)=>ctx.fillText(t,x-cols[i]/2,top+(k+0.78)*lh)); x-=cols[i]; });
+            y+=rh; });
+        }
+      }
+      (sec.footer||[]).forEach(t=>{ need(lh); y+=Math.round(4*sc); ctx.font=fnt(12,true); ctx.fillStyle="#333"; ctx.textAlign="right"; ctx.fillText(t,mR,y+lh*0.8); y+=lh; });
+      y+=Math.round(10*sc);
     });
-    y+=Math.round(14*sc);
-    (o.footer||[]).forEach(t=>{ if(y+lh>H*0.96){ fin(); newPage(false); } ctx.font=fnt(12,true); ctx.fillStyle="#333"; ctx.textAlign="right"; ctx.fillText(t,mR,y+lh*0.8); y+=lh; });
+    (o.footer||[]).forEach(t=>{ need(lh); ctx.font=fnt(11); ctx.fillStyle="#666"; ctx.textAlign="right"; ctx.fillText(t,mR,y+lh*0.8); y+=lh; });
     fin();
     const pdf=new jspdf.jsPDF({unit:"mm",format:"a4"});
     pages.forEach((d,i)=>{ if(i>0)pdf.addPage(); pdf.addImage(d,"JPEG",0,0,210,297); });
     pdf.save(o.filename);
   }catch(e){ alert("⚠ تعذّر توليد التقرير: "+(e.message||e)); }
+}
+function exportTablePDF(o){
+  return exportReportPDF({title:o.title, subtitle:o.subtitle, filename:o.filename, sections:[{type:"table",headers:o.headers,widths:o.widths,rows:o.rows,footer:o.footer}]});
+}
+/* ---------------------- تقرير الشهر المجمّع ---------------------- */
+function initMonthlyReportUI(){
+  const sel=document.getElementById("mr_client"), mo=document.getElementById("mr_month"); if(!sel||!mo) return;
+  if(!mo.value) mo.value=new Date().toISOString().slice(0,7);
+  const cur=sel.value; const list=(STATE.clients||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),"ar"));
+  const sig=list.length+"|"+list.map(c=>c.id).join(",");
+  if(sel.dataset.sig!==sig){ sel.innerHTML='<option value="">كل العملاء</option>'+list.map(c=>'<option value="'+c.id+'">'+epiEsc(c.name)+'</option>').join(""); sel.dataset.sig=sig; sel.value=cur; }
+}
+function mrPrevMonth(m){ const [y,mo]=m.split("-").map(Number); const d=new Date(y,mo-2,1); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
+function mrVisits(month,clientId){ return (STATE.visits||[]).filter(v=>v.date&&v.date.slice(0,7)===month&&(!clientId||v.clientId===clientId)).sort((a,b)=>String(a.date).localeCompare(String(b.date))); }
+function mrLoc(v){ return v.visitLocation==="lab"?"معمل":(v.visitLocation==="call"?"تليفونية":"مزرعة"); }
+function mrHouse(v){ const f=(STATE.flocks||[]).find(x=>x.id===v.flockId); return (f&&f.houseName)||v.houseName||"—"; }
+function mrClient(v){ const c=(STATE.clients||[]).find(x=>x.id===v.clientId); return c?c.name:"—"; }
+function mrStats(vs){ const cl=new Set(), fl=new Set(); let farm=0,lab=0,call=0,samples=0;
+  vs.forEach(v=>{ cl.add(v.clientId); if(v.flockId) fl.add(v.flockId); const l=mrLoc(v); if(l==="معمل")lab++; else if(l==="تليفونية")call++; else farm++; samples+=(+v.sampleAlive||0)+(+v.sampleDead||0); });
+  return {total:vs.length,farm,lab,call,clients:cl.size,flocks:fl.size,samples}; }
+function exportMonthlyReportPDF(){
+  const month=document.getElementById("mr_month").value, clientId=document.getElementById("mr_client").value;
+  if(!month){ alert("اختَر الشهر."); return; }
+  const on=id=>document.getElementById(id).checked;
+  const vs=mrVisits(month,clientId);
+  if(!vs.length){ alert("مفيش زيارات مسجَّلة في الشهر ده"+(clientId?" للعميل ده":"")+"."); return; }
+  const st=mrStats(vs); const secs=[];
+  secs.push({heading:"ملخّص الشهر",type:"kv",items:[["إجمالي الزيارات",st.total],["زيارات المزرعة",st.farm],["زيارات المعمل",st.lab],["متابعات تليفونية",st.call],["عدد العملاء",st.clients],["عدد الدورات / العنابر",st.flocks],["إجمالي العينات",st.samples]]});
+  // التشخيصات
+  const dx={}; vs.forEach(v=>dxLabelsOfVisit(v).forEach(l=>{ dx[l]=(dx[l]||0)+1; }));
+  const dxRows=Object.entries(dx).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([l,n])=>({cells:[l,String(n)],bold:[1,1]}));
+  secs.push({heading:"أكثر التشخيصات المؤكدة تكرارًا",type:"table",headers:["التشخيص","عدد الحالات"],widths:[0.75,0.25],rows:dxRows});
+  // أدوية
+  const drugs=computeAllDrugsMonthlyConsumption(month,"",clientId).sort((a,b)=>b.visitCount-a.visitCount);
+  const dRows=drugs.slice(0,10).map(g=>{ let packs=0,anyOk=false; Object.values(g.packGroups).forEach(x=>{ if(x.pack.ok){ packs+=Math.ceil(x.base/x.pack.base); anyOk=true; } });
+    return {cells:[g.displayName,Object.values(g.companies).join("، ")||"—",String(g.visitCount),anyOk?packs+" عبوة":"—"],bold:[1,0,0,1]}; });
+  secs.push({heading:"أكثر الأدوية صرفًا"+(drugs.length>10?" (أعلى 10 من "+drugs.length+")":""),type:"table",headers:["الصنف","الشركة","عدد الزيارات","العبوات"],widths:[0.38,0.24,0.18,0.20],rows:dRows});
+  const vacc=computeVaccConsumption(month,"","",clientId).sort((a,b)=>b.uses-a.uses);
+  if(vacc.length) secs.push({heading:"التحصينات",type:"table",headers:["التحصين","الشركة","عدد المرات","إجمالي الطيور"],widths:[0.38,0.24,0.18,0.20],rows:vacc.slice(0,10).map(g=>({cells:[g.name,Object.values(g.companies).join("، ")||"—",String(g.uses),g.birds?g.birds.toLocaleString("en-US"):"—"],bold:[1,0,0,1]}))});
+  // جدول الزيارات
+  secs.push({heading:"جدول الزيارات ("+vs.length+")",type:"table",headers:["التاريخ","العميل","العنبر","العمر","العدد","النوع","التشخيص"],widths:[0.12,0.18,0.13,0.07,0.10,0.10,0.30],
+    rows:vs.map((v,i)=>({newGroup:i%2===0,cells:[v.date,mrClient(v),mrHouse(v),v.ageDays!=null?String(v.ageDays):"—",v.birdCount?(+v.birdCount).toLocaleString("en-US"):"—",mrLoc(v),dxLabelsOfVisit(v).join("، ")||"—"],bold:[0,1,0,0,0,0,0]}))});
+  if(on("mr_o_meds")){
+    const byC={}; vs.forEach(v=>{ const k=v.clientId; const e=byC[k]||(byC[k]={name:mrClient(v),items:{}});
+      (v.medications||[]).forEach(m=>{ m=effMed(m); if(!m||!(m.drug||"").trim()) return; const n=m.drug.trim(); e.items[n]=(e.items[n]||0)+1; });
+      (v.vaccinesPrescribed||[]).forEach(vc=>{ const n="💉 "+String(vc.brand||vc.name||"").trim(); if(n.length>3) e.items[n]=(e.items[n]||0)+1; }); });
+    secs.push({heading:"مسحوبات كل عميل خلال الشهر",type:"table",headers:["العميل","الأصناف (× عدد المرات)"],widths:[0.24,0.76],
+      rows:Object.values(byC).sort((a,b)=>a.name.localeCompare(b.name,"ar")).map((e,i)=>({newGroup:i%2===0,cells:[e.name,Object.entries(e.items).map(([n,c])=>n+(c>1?" ×"+c:"")).join("، ")||"—"],bold:[1,0]}))});
+  }
+  if(on("mr_o_follow")){
+    const f=vs.filter(v=>v.nextVisitDate&&!v.nextVisitDone).sort((a,b)=>String(a.nextVisitDate).localeCompare(String(b.nextVisitDate)));
+    secs.push({heading:"المتابعات المعلّقة (من زيارات الشهر)",type:"table",headers:["العميل","العنبر","زيارة بتاريخ","ميعاد المتابعة"],widths:[0.32,0.22,0.23,0.23],rows:f.map(v=>({cells:[mrClient(v),mrHouse(v),v.date,v.nextVisitDate],bold:[1,0,0,1]}))});
+  }
+  if(on("mr_o_top")){
+    const byC={}; vs.forEach(v=>{ const e=byC[v.clientId]||(byC[v.clientId]={name:mrClient(v),n:0,last:"",fl:new Set()}); e.n++; if(v.date>e.last) e.last=v.date; if(v.flockId) e.fl.add(v.flockId); });
+    secs.push({heading:"أعلى العملاء زيارةً",type:"table",headers:["العميل","عدد الزيارات","عدد الدورات","آخر زيارة"],widths:[0.4,0.2,0.2,0.2],rows:Object.values(byC).sort((a,b)=>b.n-a.n).slice(0,15).map(e=>({cells:[e.name,String(e.n),String(e.fl.size),e.last],bold:[1,1,0,0]}))});
+  }
+  if(on("mr_o_co")){
+    const by={}; const add=(co,kind,name)=>{ const k=normCo(co)||"_"; const e=by[k]||(by[k]={name:co?String(co).trim():"بدون شركة",drugs:new Set(),dl:0,vl:0}); e.drugs.add(name.toLowerCase()); if(kind==="v")e.vl++; else e.dl++; };
+    vs.forEach(v=>{ (v.medications||[]).forEach(m=>{ m=effMed(m); if(m&&(m.drug||"").trim()) add(m.company,"d",m.drug.trim()); }); (v.vaccinesPrescribed||[]).forEach(vc=>{ const n=String(vc.brand||vc.name||"").trim(); if(n) add(vc.company,"v",n); }); });
+    secs.push({heading:"تفصيل الشركات",type:"table",headers:["الشركة","عدد الأصناف","سطور الأدوية","سطور التحصينات"],widths:[0.4,0.2,0.2,0.2],rows:Object.values(by).sort((a,b)=>(b.dl+b.vl)-(a.dl+a.vl)).map(e=>({cells:[e.name,String(e.drugs.size),String(e.dl),String(e.vl)],bold:[1,0,0,0],colors:[e.name==="بدون شركة"?"#b00020":null]}))});
+  }
+  if(on("mr_o_prev")){
+    const pm=mrPrevMonth(month), ps=mrStats(mrVisits(pm,clientId));
+    const row=(l,a,b)=>{ const d=a-b; return {cells:[l,String(a),String(b),(d>0?"+":"")+d],bold:[1,1,0,1],colors:[null,null,null,d>0?"#1c6b45":(d<0?"#b00020":"#555")]}; };
+    secs.push({heading:"مقارنة بالشهر السابق ("+pm+")",type:"table",headers:["المؤشر","هذا الشهر","الشهر السابق","الفرق"],widths:[0.4,0.2,0.2,0.2],rows:[row("إجمالي الزيارات",st.total,ps.total),row("زيارات المزرعة",st.farm,ps.farm),row("زيارات المعمل",st.lab,ps.lab),row("متابعات تليفونية",st.call,ps.call),row("عدد العملاء",st.clients,ps.clients),row("إجمالي العينات",st.samples,ps.samples)]});
+  }
+  const cn=clientId?mrClient(vs[0]):"";
+  exportReportPDF({title:"تقرير الشهر المجمّع"+(cn?" — "+cn:""),subtitle:["شهر "+month,"تاريخ الإصدار: "+new Date().toISOString().slice(0,10)],sections:secs,
+    footer:["الأرقام مأخوذة من الزيارات المسجَّلة في البرنامج. عدد العبوات تقديري من الجرعات المكتوبة."],filename:"تقرير-الشهر-"+month+(cn?"-"+cn:"")+".pdf"});
 }
 function exportAllDrugsPDF(){
   const D=window.__lastAllDrugs; if(!D||!D.drugs.length){ alert("احسب الاستهلاك أولاً."); return; }
