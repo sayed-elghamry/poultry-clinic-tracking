@@ -3127,6 +3127,11 @@ function showTab(name){
   document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
   const map={dashboard:"tab-dashboard",clients:"tab-clients",newvisit:"tab-newvisit",openflocks:"tab-openflocks",clientdetail:"tab-clientdetail",consumption:"tab-consumption",feedmix:"tab-feedmix",serologyanalysis:"tab-serologyanalysis",epidemiology:"tab-epidemiology"};
   document.getElementById(map[name]).classList.add("active");
+  { // الحاسبة العائمة تظهر فقط في شاشة عمل التقرير (زيارة جديدة / تعديل زيارة)
+    const fab=document.getElementById("calcFab"), pnl=document.getElementById("calcPanel");
+    if(fab) fab.style.display=(name==="newvisit")?"":"none";
+    if(pnl && name!=="newvisit") pnl.classList.remove("open");
+  }
   if(name==="openflocks") renderOpenFlocks();
   if(name==="dashboard") renderDashboard();
   if(name==="feedmix" && document.getElementById("feedmixBody").children.length===0){
@@ -7703,6 +7708,7 @@ function calcPut(){
 window.addEventListener("DOMContentLoaded",function initCalc(){
   const keys=["7","8","9","÷","4","5","6","×","1","2","3","−","0",".","⌫","+","(",")","C","="];
   const box=document.getElementById("calcKeys"); if(!box) return;
+  { const fab=document.getElementById("calcFab"), nv=document.getElementById("tab-newvisit"); if(fab) fab.style.display=(nv&&nv.classList.contains("active"))?"":"none"; }
   box.innerHTML=keys.map(k=>`<button type="button" class="${"÷×−+".includes(k)?"op":k==="="?"eq":""}" onclick="calcKey('${k==="÷"?"/":k==="×"?"*":k==="−"?"-":k}')">${k}</button>`).join("");
   document.addEventListener("focusin",e=>{
     const t=e.target; if(!t||!t.matches||!t.matches("input,textarea")||t.closest("#calcPanel")) return;
