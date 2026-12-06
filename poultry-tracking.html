@@ -5587,14 +5587,16 @@ function renderVaccManager(){
   const box=document.getElementById("vaccMgrList"); if(!box) return;
   const map={};
   (STATE.visits||[]).forEach(v=>{ const seen=new Set(); (v.vaccinesPrescribed||[]).forEach(vc=>{ const k=vaccKey(vc); if(!k) return;
-    const e=map[k]||(map[k]={key:k,name:String(vc.brand||vc.name).trim(),visits:0,company:"",date:""});
+    const e=map[k]||(map[k]={key:k,name:String(vc.brand||vc.name).trim(),visits:0,company:"",date:"",variants:{}});
+    const nm=String(vc.brand||vc.name).trim(); e.variants[nm]=(e.variants[nm]||0)+1;
     if(!seen.has(k)){ e.visits++; seen.add(k); }
     if(vc.company && (v.date||"")>=e.date){ e.company=vc.company; e.date=v.date||""; } }); });
   const rows=Object.values(map).sort((a,b)=>a.name.localeCompare(b.name,"ar")); __vaccMgrRows=rows;
   if(!rows.length){ box.innerHTML='<div class="small" style="color:#999">مفيش تحصينات مسجَّلة.</div>'; return; }
-  box.innerHTML=rows.map((r,i)=>'<div style="border:1px solid #dde3dd;border-radius:10px;padding:10px;margin-bottom:8px;background:#fff"><div style="font-weight:700;font-size:15px">'+epiEsc(r.name)+'</div>'+
+  box.innerHTML=rows.map((r,i)=>{ const nm=Object.keys(r.variants).sort((a,b)=>r.variants[b]-r.variants[a]); r.name=nm[0]; const alt=nm.length>1?'<div class="small" style="color:#b26a00">⚠ مكتوب بأشكال: '+nm.map(epiEsc).join(" | ")+'</div>':"";
+    return '<div style="border:1px solid #dde3dd;border-radius:10px;padding:10px;margin-bottom:8px;background:#fff"><div style="font-weight:700;font-size:15px">'+epiEsc(r.name)+'</div>'+alt+
     '<div class="small" style="margin:4px 0 8px;color:#555">🏷 الشركة: '+(r.company?'<b style="color:#1c6b45">'+epiEsc(r.company)+'</b>':'<span style="color:#b00020">بدون شركة</span>')+' &nbsp;|&nbsp; 🧾 '+r.visits+' زيارة</div>'+
-    '<button class="btn pri" style="width:100%" onclick="setVaccCompany('+i+')">🏷 '+(r.company?'تغيير الشركة':'اكتب الشركة')+'</button></div>').join("");
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" style="flex:1" onclick="setVaccCompany('+i+')">🏷 '+(r.company?'تغيير الشركة':'اكتب الشركة')+'</button><button class="btn" style="flex:1" onclick="renameVaccine('+i+')">✏ تعديل الاسم</button></div></div>';}).join("");
 }
 async function __saveVaccCompanies(byKey, overwrite){
   const ops=[]; let n=0;
@@ -5603,6 +5605,27 @@ async function __saveVaccCompanies(byKey, overwrite){
     if(ch) ops.push({ref:fs.collection("visits").doc(v.id), data:{vaccinesPrescribed:vs}}); });
   for(let k=0;k<ops.length;k+=400){ const b=fs.batch(); ops.slice(k,k+400).forEach(o=>b.update(o.ref,o.data)); await b.commit(); }
   return {n,visits:ops.length};
+}
+/* تعديل اسم تحصين / دمج تحصينين: بيتطبّق على كل الزيارات القديمة (الروشتات المطبوعة قبل كده مش بتتأثر) */
+async function renameVaccine(i){
+  const r=__vaccMgrRows[i]; if(!r||window.__vaccMgrBusy) return;
+  const input=prompt("الاسم الصحيح الجديد للتحصين:\n(لو كتبت اسم تحصين موجود هيتم دمجهم)",r.name);
+  if(input===null) return; const newName=input.trim().replace(/\s+/g," ");
+  if(!newName){ alert("الاسم فاضي."); return; }
+  const newKey=newName.toLowerCase();
+  if(newKey===r.key && Object.keys(r.variants).every(v=>v===newName)) return;
+  const isMerge=newKey!==r.key && __vaccMgrRows.some(x=>x.key===newKey);
+  if(!confirm((isMerge?"⚠ دمج: ":"تعديل: ")+"«"+r.name+"» ← «"+newName+"»\nهيتغيّر في "+r.visits+" زيارة.\nمتأكد؟")) return;
+  const st=document.getElementById("vaccMgrStatus"); window.__vaccMgrBusy=true;
+  try{
+    st.textContent="⏳ جاري التعديل…"; const ops=[];
+    (STATE.visits||[]).forEach(v=>{ const vs=v.vaccinesPrescribed||[]; if(!vs.some(vc=>vaccKey(vc)===r.key)) return;
+      ops.push({ref:fs.collection("visits").doc(v.id), data:{vaccinesPrescribed:vs.map(vc=>{ if(vaccKey(vc)!==r.key) return vc;
+        const o={...vc, brand:newName}; if(!vc.brand || (vc.name||"").trim().toLowerCase()===r.key) o.name=(vc.name&&vc.brand&&(vc.name||"").trim().toLowerCase()!==r.key)?vc.name:newName; return o; })}}); });
+    for(let k=0;k<ops.length;k+=400){ const b=fs.batch(); ops.slice(k,k+400).forEach(o=>b.update(o.ref,o.data)); await b.commit(); }
+    st.innerHTML='<span style="color:#1d6b3f">✅ تم: '+ops.length+' زيارة اتحدّثت.</span>';
+  }catch(e){ st.innerHTML='<span style="color:#b00020">⚠ تعذّر التعديل: '+epiEsc(e.message||e)+'</span>'; }
+  finally{ window.__vaccMgrBusy=false; setTimeout(()=>{ try{buildVaccIndex();}catch(e){} renderVaccManager(); },600); }
 }
 async function setVaccCompany(i){
   const r=__vaccMgrRows[i]; if(!r||window.__vaccMgrBusy) return;
