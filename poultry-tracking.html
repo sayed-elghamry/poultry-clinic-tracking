@@ -2624,7 +2624,10 @@ function uploadImageWithProgress(path, blob, status, originalKB, compressedKB, k
       err=>{
         clearTimeout(stallTimer);
         const retryBtn=`<button type="button" class="btn sm" onclick="onPhotoChosen(document.getElementById('${kind==='necropsy'?'necropsy_file':'rx_file'}').files[0],'${kind}')">🔄 إعادة المحاولة</button>`;
-        status.innerHTML=`❌ فشل الرفع (${err.code==='storage/canceled'?'الشبكة بطيئة جدًا':err.message||err.code}) — ${retryBtn}`;
+        const storageDown=/unknown|unauthorized|unauthenticated|quota|bucket|retry-limit/.test(err.code||"")&&err.code!=='storage/canceled'&&!/network|offline/i.test(err.message||"");
+        status.innerHTML=storageDown
+          ? `❌ تعذّر رفع الصورة: خدمة تخزين الصور في Firebase مش شغالة على الحساب (غالبًا محتاجة خطة Blaze من Firebase Console). باقي البرنامج شغال عادي وتقدر تسجّل الزيارة من غير الصورة — <span class="small">(${err.code||''})</span> ${retryBtn}`
+          : `❌ فشل الرفع (${err.code==='storage/canceled'?'الشبكة بطيئة جدًا':err.message||err.code}) — ${retryBtn}`;
         if(kind==='necropsy') window.__necropsyUploading=false; else window.__rxUploading=false;
         resolve();
       },
