@@ -222,9 +222,7 @@
 <div id="draftBar"></div>
 <div class="tabs">
   <button class="tab active" data-tab="dashboard" onclick="showTab('dashboard')">🏠 الرئيسية</button>
-  <button class="tab" data-tab="clients_meat" onclick="showTab('clients_meat')">🐔 عملاء التسمين</button>
-  <button class="tab" data-tab="clients_layer" onclick="showTab('clients_layer')">🥚 عملاء البياض</button>
-  <button class="tab" data-tab="clients" onclick="showTab('clients')">👥 كل العملاء</button>
+  <button class="tab" data-tab="clients" onclick="showTab('clients')">👥 العملاء</button>
   <button class="tab" data-tab="newvisit" onclick="showTab('newvisit')">➕ تسجيل زيارة/متابعة</button>
   <button class="tab" data-tab="openflocks" onclick="showTab('openflocks')">🐔 الدورات المفتوحة</button>
   <button class="tab" data-tab="consumption" onclick="showTab('consumption')">📦 استهلاك الأصناف</button>
@@ -3221,7 +3219,7 @@ function showTab(name){
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===name));
   document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
   if(name==="clients_meat"||name==="clients_layer"){ CLIENT_SEG=name==="clients_meat"?"meat":"layer"; try{localStorage.setItem("clientSeg",CLIENT_SEG);}catch(e){} }
-  else if(name==="clients"){ CLIENT_SEG="all"; }
+  else if(name==="clients"){ /* يحتفظ بآخر فلتر مختار */ }
   const map={clients_meat:"tab-clients",clients_layer:"tab-clients",dashboard:"tab-dashboard",clients:"tab-clients",newvisit:"tab-newvisit",openflocks:"tab-openflocks",clientdetail:"tab-clientdetail",consumption:"tab-consumption",feedmix:"tab-feedmix",serologyanalysis:"tab-serologyanalysis",epidemiology:"tab-epidemiology"};
   document.getElementById(map[name]).classList.add("active");
   { // الحاسبة العائمة تظهر فقط في شاشة عمل التقرير (زيارة جديدة / تعديل زيارة)
@@ -3495,7 +3493,7 @@ let CLIENT_SEG="all", CLIENT_TYPE_SEG="all";
 try{ CLIENT_SEG=localStorage.getItem("clientSeg")||"all"; CLIENT_TYPE_SEG=localStorage.getItem("clientTypeSeg")||"all"; }catch(e){}
 function clientGroupOf(c){ const t=c.birdType||""; if(["broiler","sasso","baladi"].includes(t)) return "meat"; if(t==="layer") return "layer"; return "other"; }
 function setClientSeg(v){ CLIENT_SEG=v; try{localStorage.setItem("clientSeg",v);}catch(e){} renderClients();
-  const nav=v==="meat"?"clients_meat":(v==="layer"?"clients_layer":"clients"); document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===nav)); }
+  }
 function setClientTypeSeg(v){ CLIENT_TYPE_SEG=v; try{localStorage.setItem("clientTypeSeg",v);}catch(e){} renderClients(); }
 function renderClientSegs(){
   const all=STATE.clients, typeOk=c=>CLIENT_TYPE_SEG==="all"||(CLIENT_TYPE_SEG==="monitoring")===(c.clientType==="monitoring");
