@@ -2897,17 +2897,10 @@ async function buildPrescriptionCanvas(override){
     confirmed=(typeof confirmedDxList!=="undefined"?confirmedDxList:[]).filter(x=>x.id!=="followup").map(x=>x.label);
   }
   const dx=confirmed.length?confirmed.join("، "):(top&&top.d&&top.score>0?top.d.ar:"");
-  // عميل زيارة (حساب عام زي "عميل تسمين") → اسم المربي الحقيقي هو اسم العنبر المكتوب في الزيارة، والعنوان = منطقة العنبر
-  let region="";
-  if(override){ const _f=STATE.flocks.find(x=>x.id===override.flockId); region=(_f&&_f.region)||override.region||""; }
-  else{ region=(document.getElementById("nf_region")||{}).value||""; }
-  region=String(region||"").trim()||String((client&&client.region)||"").trim();
-  const visitType=!!client && client.clientType!=="monitoring";
-  const ownerFromHouse=!!(visitType && house);
   const programs=[];
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
   const inclOp=!!(document.getElementById("rx_incl_opinion")&&document.getElementById("rx_incl_opinion").checked);
-  if(((house&&!ownerFromHouse)&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
+  if((house&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
   if(meds.length){
     const tOrder=[]; meds.forEach(m=>{ const t=(m.target||"").trim(); if(!tOrder.includes(t)) tOrder.push(t); });
     tOrder.forEach(t=>{
@@ -2921,8 +2914,7 @@ async function buildPrescriptionCanvas(override){
   if(treatmentPlan) programs.push({title:"",days:"خطة العلاج",text:treatmentPlan});
   if(vaccs.length) programs.push({title:"",days:"التحصينات",text:vaccs.map(formatVaccLine).join("\n")});
   const d={
-    owner:ownerFromHouse?house:(client?client.name:""), date,
-    address:client?(visitType?(region||client.address||""):(client.address||region||"")):"",
+    owner:client?client.name:"", date, address:client?(client.address||""):"",
     age:(age!=null&&age!=="")?String(age):"", count:(count!=null&&count!=="")?String(count):"",
     type:birdType?(BIRD_LABEL[birdType]||birdType):"", dx, follow:follow?rxFmtDate(follow):"", wd:"", stamp:true,
     programs, packs:rxPackTotals(meds,waterL)
@@ -3263,8 +3255,13 @@ function renderDashboard(){
   const openFlocksArr=STATE.flocks.filter(f=>f.status==="open");
   const today=new Date().toISOString().slice(0,10);
   const visitsToday=STATE.visits.filter(v=>v.date===today).length;
+  const _norm=t=>String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").trim().toLowerCase();
+  const _farms=new Set(), _visitFarms=new Set();
+  STATE.flocks.forEach(f=>{ const c=STATE.clients.find(x=>x.id===f.clientId); const mon=c&&c.clientType==="monitoring";
+    const k=mon?("c:"+f.clientId):("c:"+f.clientId+"|"+_norm(f.houseName||f.id)); _farms.add(k); if(!mon) _visitFarms.add(k); });
   host1.innerHTML=`
     <div class="statbox"><div class="num">${totalClients}</div><div class="lbl">إجمالي العملاء</div></div>
+    <div class="statbox"><div class="num">${_farms.size}</div><div class="lbl">إجمالي المزارع <span class="small">(زيارة ${_visitFarms.size} · متابعة ${_farms.size-_visitFarms.size})</span></div></div>
     <div class="statbox"><div class="num">${openFlocksArr.length}</div><div class="lbl">دورات مفتوحة</div></div>
     <div class="statbox"><div class="num">${visitsToday}</div><div class="lbl">زيارات اليوم</div></div>`;
 
