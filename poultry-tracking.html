@@ -222,7 +222,9 @@
 <div id="draftBar"></div>
 <div class="tabs">
   <button class="tab active" data-tab="dashboard" onclick="showTab('dashboard')">🏠 الرئيسية</button>
-  <button class="tab" data-tab="clients" onclick="showTab('clients')">👥 العملاء</button>
+  <button class="tab" data-tab="clients_meat" onclick="showTab('clients_meat')">🐔 عملاء التسمين</button>
+  <button class="tab" data-tab="clients_layer" onclick="showTab('clients_layer')">🥚 عملاء البياض</button>
+  <button class="tab" data-tab="clients" onclick="showTab('clients')">👥 كل العملاء</button>
   <button class="tab" data-tab="newvisit" onclick="showTab('newvisit')">➕ تسجيل زيارة/متابعة</button>
   <button class="tab" data-tab="openflocks" onclick="showTab('openflocks')">🐔 الدورات المفتوحة</button>
   <button class="tab" data-tab="consumption" onclick="showTab('consumption')">📦 استهلاك الأصناف</button>
@@ -334,6 +336,7 @@
 
     <div class="card">
       <h2>قائمة العملاء <span class="small" id="clientCount"></span></h2>
+      <div class="small" style="margin-bottom:6px"><button type="button" class="btn sm" onclick="splitGenericClients()">🧹 فصل الحسابات العامة (عميل تسمين / عميل بياض) لعملاء مستقلين</button> <span id="splitMsg"></span></div>
       <div id="clientSegs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
       <div id="clientTypeSegs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
       <div class="field"><input id="clientSearch" placeholder="ابحث بالاسم…" oninput="renderClients()"></div>
@@ -3217,13 +3220,16 @@ function startListeners(){
 function showTab(name){
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===name));
   document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
-  const map={dashboard:"tab-dashboard",clients:"tab-clients",newvisit:"tab-newvisit",openflocks:"tab-openflocks",clientdetail:"tab-clientdetail",consumption:"tab-consumption",feedmix:"tab-feedmix",serologyanalysis:"tab-serologyanalysis",epidemiology:"tab-epidemiology"};
+  if(name==="clients_meat"||name==="clients_layer"){ CLIENT_SEG=name==="clients_meat"?"meat":"layer"; try{localStorage.setItem("clientSeg",CLIENT_SEG);}catch(e){} }
+  else if(name==="clients"){ CLIENT_SEG="all"; }
+  const map={clients_meat:"tab-clients",clients_layer:"tab-clients",dashboard:"tab-dashboard",clients:"tab-clients",newvisit:"tab-newvisit",openflocks:"tab-openflocks",clientdetail:"tab-clientdetail",consumption:"tab-consumption",feedmix:"tab-feedmix",serologyanalysis:"tab-serologyanalysis",epidemiology:"tab-epidemiology"};
   document.getElementById(map[name]).classList.add("active");
   { // الحاسبة العائمة تظهر فقط في شاشة عمل التقرير (زيارة جديدة / تعديل زيارة)
     const fab=document.getElementById("calcFab"), pnl=document.getElementById("calcPanel");
     if(fab) fab.style.display=(name==="newvisit")?"":"none";
     if(pnl && name!=="newvisit") pnl.classList.remove("open");
   }
+  if(name==="clients"||name==="clients_meat"||name==="clients_layer"){ try{ renderClients(); }catch(e){} }
   if(name==="openflocks") renderOpenFlocks();
   if(name==="dashboard"){ renderDashboard(); try{ initMonthlyReportUI(); }catch(e){} }
   if(name==="feedmix" && document.getElementById("feedmixBody").children.length===0){
@@ -3443,10 +3449,53 @@ function populateRegionSuggestions(){
   STATE.clients.forEach(c=>{ const n=(c.region||"").trim(); if(n) names.add(n); });
   dl.innerHTML=[...names].sort((a,b)=>a.localeCompare(b,"ar")).map(n=>`<option value="${n}">`).join("");
 }
+/* فصل الحسابات العامة ("عميل تسمين" / "عميل بياض"…) → كل مربي (اسم العنبر) يبقى عميل مستقل بدوراته وزياراته، وبعدها الحساب العام الفاضي يتمسح */
+function normNm(t){ return String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[ً-ْ]/g,"").replace(/\s+/g," ").trim().toLowerCase(); }
+function isGenericClient(c){ return /^عميل\s*(تسمين|بياض|ساسو|بلدي|رومي|بط|حمام|زياره|نعام|ارانب)/.test(normNm(c.name)); }
+async function splitGenericClients(){
+  const msg=document.getElementById("splitMsg");
+  const buckets=STATE.clients.filter(isGenericClient);
+  if(!buckets.length){ alert("مفيش حسابات عامة (عميل تسمين / عميل بياض…) متسجّلة."); return; }
+  const real=STATE.clients.filter(c=>!isGenericClient(c)); const byName={}; real.forEach(c=>{ byName[normNm(c.name)]=c; });
+  const plan=[]; // {bucket, key, name, region, birdType, flocks:[], visits:[], existing}
+  const skipped={flocks:0,visits:0};
+  buckets.forEach(b=>{
+    const groups={};
+    const g=(raw,fl)=>{ const k=normNm(raw); if(!k) return null; return groups[k]||(groups[k]={bucket:b,key:k,name:String(raw).trim(),region:"",birdType:"",flocks:[],visits:[],existing:byName[k]||null}); };
+    STATE.flocks.filter(f=>f.clientId===b.id).forEach(f=>{ const x=g(f.houseName); if(!x){ skipped.flocks++; return; } x.flocks.push(f); if(!x.region&&f.region) x.region=f.region; if(!x.birdType&&f.birdType) x.birdType=f.birdType; });
+    STATE.visits.filter(v=>v.clientId===b.id).forEach(v=>{ const fl=STATE.flocks.find(f=>f.id===v.flockId); const raw=(fl&&fl.houseName)||v.houseName; const x=g(raw); if(!x){ skipped.visits++; return; } x.visits.push(v); if(!x.region&&v.region) x.region=v.region; });
+    Object.values(groups).forEach(x=>plan.push(x));
+  });
+  if(!plan.length){ alert("الحسابات العامة مفيهاش أسماء عنابر/مربين تتفصل."); return; }
+  const newN=plan.filter(x=>!x.existing).length, mergeN=plan.length-newN, vN=plan.reduce((a,x)=>a+x.visits.length,0), fN=plan.reduce((a,x)=>a+x.flocks.length,0);
+  const sample=plan.slice(0,15).map(x=>"• "+x.name+(x.existing?" (هيندمج مع عميل موجود)":"")+" — "+x.flocks.length+" دورة، "+x.visits.length+" زيارة").join("\n");
+  if(!confirm("الحسابات العامة: "+buckets.map(b=>b.name).join("، ")+"\n\nهيتعمل "+newN+" عميل مستقل جديد (نوع: زيارة)"+(mergeN?"، وهيتدمج "+mergeN+" في عملاء موجودين بنفس الاسم":"")+"\nوهتتنقل "+fN+" دورة و"+vN+" زيارة لأصحابها.\n\n"+sample+(plan.length>15?"\n… و"+(plan.length-15)+" كمان":"")+(skipped.flocks||skipped.visits?"\n\n⚠ "+skipped.flocks+" دورة و"+skipped.visits+" زيارة من غير اسم عنبر هتفضل في الحساب العام (ومش هيتمسح).":"")+"\n\nالحساب العام الفاضي هيتمسح بعد النقل. أنصح بعمل نسخة احتياطية الأول. نكمّل؟")) return;
+  window.__splitBusy=true; msg.textContent="⏳ جاري الفصل…";
+  try{
+    const ops=[]; const now=new Date().toISOString();
+    plan.forEach(x=>{
+      let cid;
+      if(x.existing) cid=x.existing.id;
+      else{ const ref=fs.collection("clients").doc(); cid=ref.id; ops.push({t:"set",ref,data:{name:x.name,phone:"",address:"",region:x.region||x.bucket.region||"",notebookLink:"",clientType:"visit",birdType:x.birdType||x.bucket.birdType||"broiler",createdAt:now,splitFrom:x.bucket.id}}); }
+      x.flocks.forEach(f=>ops.push({t:"update",ref:fs.collection("flocks").doc(f.id),data:{clientId:cid}}));
+      x.visits.forEach(v=>ops.push({t:"update",ref:fs.collection("visits").doc(v.id),data:{clientId:cid}}));
+    });
+    // الحساب العام يتمسح لو مفيش حاجة فضلت تحته
+    buckets.forEach(b=>{
+      const leftF=STATE.flocks.filter(f=>f.clientId===b.id && !plan.some(x=>x.bucket===b&&x.flocks.includes(f))).length;
+      const leftV=STATE.visits.filter(v=>v.clientId===b.id && !plan.some(x=>x.bucket===b&&x.visits.includes(v))).length;
+      if(!leftF&&!leftV) ops.push({t:"delete",ref:fs.collection("clients").doc(b.id)});
+    });
+    for(let k=0;k<ops.length;k+=400){ const batch=fs.batch(); ops.slice(k,k+400).forEach(o=>{ if(o.t==="set") batch.set(o.ref,o.data); else if(o.t==="update") batch.update(o.ref,o.data); else batch.delete(o.ref); }); await batch.commit(); }
+    msg.innerHTML='<span style="color:#1d6b3f">✅ تم: '+newN+' عميل جديد، '+fN+' دورة و'+vN+' زيارة اتنقلوا.</span>';
+  }catch(e){ msg.innerHTML='<span style="color:#b00020">⚠ تعذّر الفصل: '+epiEsc(e.message||e)+' (راجع القائمة — ممكن يكون اتنفّذ جزء منه)</span>'; }
+  finally{ window.__splitBusy=false; }
+}
 let CLIENT_SEG="all", CLIENT_TYPE_SEG="all";
 try{ CLIENT_SEG=localStorage.getItem("clientSeg")||"all"; CLIENT_TYPE_SEG=localStorage.getItem("clientTypeSeg")||"all"; }catch(e){}
 function clientGroupOf(c){ const t=c.birdType||""; if(["broiler","sasso","baladi"].includes(t)) return "meat"; if(t==="layer") return "layer"; return "other"; }
-function setClientSeg(v){ CLIENT_SEG=v; try{localStorage.setItem("clientSeg",v);}catch(e){} renderClients(); }
+function setClientSeg(v){ CLIENT_SEG=v; try{localStorage.setItem("clientSeg",v);}catch(e){} renderClients();
+  const nav=v==="meat"?"clients_meat":(v==="layer"?"clients_layer":"clients"); document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===nav)); }
 function setClientTypeSeg(v){ CLIENT_TYPE_SEG=v; try{localStorage.setItem("clientTypeSeg",v);}catch(e){} renderClients(); }
 function renderClientSegs(){
   const all=STATE.clients, typeOk=c=>CLIENT_TYPE_SEG==="all"||(CLIENT_TYPE_SEG==="monitoring")===(c.clientType==="monitoring");
@@ -3460,6 +3509,7 @@ function renderClientSegs(){
 function renderClients(){
   populateRegionSuggestions();
   renderClientSegs();
+  { const bt=document.getElementById("cl_birdtype"); if(bt && !editingClientId && !document.getElementById("cl_name").value.trim()){ if(CLIENT_SEG==="layer") bt.value="layer"; else if(CLIENT_SEG==="meat" && bt.value==="layer") bt.value="broiler"; } }
   const host=document.getElementById("clientsList");
   const q=(document.getElementById("clientSearch")||{}).value?.trim().toLowerCase()||"";
   const list=STATE.clients.filter(c=>(!q||c.name.toLowerCase().includes(q))&&(CLIENT_SEG==="all"||clientGroupOf(c)===CLIENT_SEG)&&(CLIENT_TYPE_SEG==="all"||(CLIENT_TYPE_SEG==="monitoring")===(c.clientType==="monitoring"))).sort((a,b)=>a.name.localeCompare(b.name,"ar"));
