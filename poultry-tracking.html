@@ -348,7 +348,17 @@
       </div>
       <div class="grid2">
         <div class="field"><label>العميل</label>
-          <select id="nv_client" onchange="onClientChangeForVisit()"><option value="">— اختر العميل —</option></select></div>
+          <select id="nv_client" onchange="onClientChangeForVisit()"><option value="">— اختر العميل —</option></select>
+          <button type="button" class="btn sm" style="margin-top:6px" onclick="toggleQuickClient()">➕ عميل جديد (بدون ما تسيب الشاشة)</button>
+          <div id="quickClientBox" style="display:none;margin-top:8px;background:#f4f8f5;border:1px dashed #b7cfc0;border-radius:8px;padding:8px">
+            <div class="grid2">
+              <div class="field"><label>اسم العميل / المربي</label><input id="qc_name"></div>
+              <div class="field"><label>رقم التليفون</label><div style="display:flex;gap:6px"><input id="qc_phone" inputmode="tel" style="flex:1;min-width:0"><button type="button" class="btn sm" title="اختيار من جهات الاتصال" onclick="pickQuickPhone()" style="padding:6px 10px">📇</button></div></div>
+              <div class="field"><label>المنطقة / القرية</label><input id="qc_region" list="cl_region_suggest" placeholder="مثال: أبوحماد"></div>
+              <div class="field"><label>نوع التعامل</label><select id="qc_type"><option value="visit">عميل زيارة</option><option value="monitoring">عميل متابعة</option></select></div>
+            </div>
+            <div class="row" style="margin-top:6px"><button type="button" class="btn sm pri" onclick="saveQuickClient()">💾 احفظ واختاره</button><button type="button" class="btn sm" onclick="toggleQuickClient()">إلغاء</button><span id="qcMsg" class="small"></span></div>
+          </div></div>
         <div class="field"><label>اسم العنبر / الموقع</label><input id="nv_house" list="nv_house_suggest" placeholder="مثال: عنبر 1" oninput="window.__pinnedFlockId=null;checkFlockMatch()">
           <datalist id="nv_house_suggest"></datalist>
           <div id="clientOpenFlocks" class="hint" style="margin-top:4px"></div>
@@ -3326,6 +3336,37 @@ function renderDashboard(){
 /* ---------------------- العملاء ---------------------- */
 let editingClientId=null;
 let savingClient=false;
+/* إضافة عميل جديد من شاشة الزيارة مباشرة (اسم + تليفون + منطقة + زيارة/متابعة) ويتختار تلقائيًا */
+function toggleQuickClient(){ const b=document.getElementById("quickClientBox"); b.style.display=b.style.display==="none"?"block":"none"; }
+async function pickQuickPhone(){
+  if(!("contacts" in navigator) || !("ContactsManager" in window)){ alert("متصفحك لا يدعم اختيار جهات الاتصال مباشرة (متاحة في Chrome على أندرويد). اكتب الرقم يدويًا."); return; }
+  try{ const c=await navigator.contacts.select(["name","tel"],{multiple:false}); if(!c||!c.length) return;
+    if(c[0].tel&&c[0].tel[0]) document.getElementById("qc_phone").value=c[0].tel[0].trim();
+    const n=document.getElementById("qc_name"); if(!n.value.trim()&&c[0].name&&c[0].name[0]) n.value=c[0].name[0];
+  }catch(e){ if(e&&e.name!=="AbortError") alert("⚠ تعذّر فتح جهات الاتصال: "+(e.message||e)); }
+}
+async function saveQuickClient(){
+  const name=document.getElementById("qc_name").value.trim(); const msg=document.getElementById("qcMsg");
+  if(!name){ alert("اكتب اسم العميل."); return; }
+  const phone=document.getElementById("qc_phone").value.trim();
+  const norm=t=>String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").trim().toLowerCase();
+  const digits=t=>String(t||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g,"").slice(-10);
+  const dup=STATE.clients.find(c=>(phone&&digits(c.phone)&&digits(c.phone)===digits(phone))||norm(c.name)===norm(name));
+  if(dup && confirm("فيه عميل بنفس الاسم أو التليفون: «"+dup.name+"»"+(dup.phone?" — "+dup.phone:"")+"\n\nموافق = اختار العميل ده بدل ما تعمل واحد جديد\nإلغاء = اعمل عميل جديد برضو")){
+    document.getElementById("nv_client").value=dup.id; onClientChangeForVisit(); toggleQuickClient(); return;
+  }
+  const ref=fs.collection("clients").doc();
+  const data={name,phone,address:"",region:document.getElementById("qc_region").value.trim(),notebookLink:"",clientType:document.getElementById("qc_type").value,birdType:(document.getElementById("nf_birdtype")||{}).value||"broiler",createdAt:new Date().toISOString()};
+  try{
+    msg.textContent="⏳ بيتحفظ…"; ref.set(data).catch(e=>{ msg.textContent="⚠ "+(e.message||e); });
+    for(let i=0;i<40;i++){ if(STATE.clients.some(c=>c.id===ref.id)) break; await new Promise(r=>setTimeout(r,100)); }
+    const sel=document.getElementById("nv_client");
+    if(![...sel.options].some(o=>o.value===ref.id)){ try{ populateClientSelect(); }catch(e){} }
+    sel.value=ref.id; onClientChangeForVisit();
+    ["qc_name","qc_phone","qc_region"].forEach(i=>{ document.getElementById(i).value=""; });
+    msg.textContent="✅ اتضاف واتختار"; setTimeout(()=>{ msg.textContent=""; toggleQuickClient(); },900);
+  }catch(e){ msg.textContent="⚠ تعذّر الحفظ: "+(e.message||e); }
+}
 async function saveClient(){
   if(savingClient) return;
   const name=document.getElementById("cl_name").value.trim();
