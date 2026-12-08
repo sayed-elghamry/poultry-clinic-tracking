@@ -615,6 +615,7 @@
       <h3>التحصينات في هذه الزيارة</h3>
       <div id="vaccRows"></div>
       <datalist id="vaccBrandSuggestions"></datalist>
+      <datalist id="vaccVialSizes"><option value="500 جرعة"><option value="1000 جرعة"><option value="2000 جرعة"><option value="2500 جرعة"><option value="5000 جرعة"><option value="100 مل"><option value="250 مل"><option value="300 مل"><option value="500 مل"></datalist>
       <button type="button" class="btn sm" onclick="addVaccRow()">💉 + إضافة تحصين</button>
 
       <hr class="divider">
@@ -2896,10 +2897,17 @@ async function buildPrescriptionCanvas(override){
     confirmed=(typeof confirmedDxList!=="undefined"?confirmedDxList:[]).filter(x=>x.id!=="followup").map(x=>x.label);
   }
   const dx=confirmed.length?confirmed.join("، "):(top&&top.d&&top.score>0?top.d.ar:"");
+  // عميل زيارة (حساب عام زي "عميل تسمين") → اسم المربي الحقيقي هو اسم العنبر المكتوب في الزيارة، والعنوان = منطقة العنبر
+  let region="";
+  if(override){ const _f=STATE.flocks.find(x=>x.id===override.flockId); region=(_f&&_f.region)||override.region||""; }
+  else{ region=(document.getElementById("nf_region")||{}).value||""; }
+  region=String(region||"").trim()||String((client&&client.region)||"").trim();
+  const visitType=!!client && client.clientType!=="monitoring";
+  const ownerFromHouse=!!(visitType && house);
   const programs=[];
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
   const inclOp=!!(document.getElementById("rx_incl_opinion")&&document.getElementById("rx_incl_opinion").checked);
-  if((house&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
+  if(((house&&!ownerFromHouse)&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
   if(meds.length){
     const tOrder=[]; meds.forEach(m=>{ const t=(m.target||"").trim(); if(!tOrder.includes(t)) tOrder.push(t); });
     tOrder.forEach(t=>{
@@ -2913,7 +2921,8 @@ async function buildPrescriptionCanvas(override){
   if(treatmentPlan) programs.push({title:"",days:"خطة العلاج",text:treatmentPlan});
   if(vaccs.length) programs.push({title:"",days:"التحصينات",text:vaccs.map(formatVaccLine).join("\n")});
   const d={
-    owner:client?client.name:"", date, address:client?(client.address||""):"",
+    owner:ownerFromHouse?house:(client?client.name:""), date,
+    address:client?(visitType?(region||client.address||""):(client.address||region||"")):"",
     age:(age!=null&&age!=="")?String(age):"", count:(count!=null&&count!=="")?String(count):"",
     type:birdType?(BIRD_LABEL[birdType]||birdType):"", dx, follow:follow?rxFmtDate(follow):"", wd:"", stamp:true,
     programs, packs:rxPackTotals(meds,waterL)
@@ -3023,7 +3032,7 @@ async function printSavedVisitPrescription(visitId){
   const client=STATE.clients.find(c=>c.id===v.clientId);
   try{
     const canvas=await buildPrescriptionCanvas({
-      clientId:v.clientId, date:v.date,
+      clientId:v.clientId, date:v.date, flockId:v.flockId, region:v.region||"",
       topDiagnoses:v.diagnosis&&v.diagnosis.topDiagnoses,
       composites:v.diagnosis&&v.diagnosis.composites,
       opinion:v.opinion, medications:v.medications, treatmentPlan:v.treatmentPlan,
@@ -5620,8 +5629,62 @@ async function backfillCompanies(){
 }
 /* ---------------------- استهلاك التحصينات + شركاتها ---------------------- */
 function vaccKey(vc){ return String((vc&&(vc.brand||vc.name))||"").trim().toLowerCase(); }
-function vaccVialDoses(vc){ const m=String((vc&&vc.dose)||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/(\d[\d,]*)\s*(?:جرع|dose)/i); return m?(parseInt(m[1].replace(/,/g,""),10)||0):0; }
 function vaccBirdsOf(v){ const f=(STATE.flocks||[]).find(x=>x.id===v.flockId); return parseInt(v.birdCount,10)||parseInt(f&&f.birdCountInitial,10)||0; }
+/* تفسير كمية التحصين: حي (جرعات في الزجاجة: 1000/2500/5000…) أو ميت/حقن (مل للطائر: 0.2/0.3/0.5 + حجم الزجاجة بالمل).
+   بيقبل الحقول المنفصلة (vial/perBird) أو الصيغة المكتوبة في الجرعة: "3*1000" (3 زجاجات × 1000 جرعة) و "2*500 مل" و "0.3 مل". */
+function parseVaccQty(vc){
+  const lat=t=>String(t||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٫/g,".").replace(/،/g,",");
+  const vialT=lat(vc.vial), doseT=lat(vc.dose), all=vialT+" "+doseT;
+  const hasMl=t=>/(مل|سم|ml|cc)/i.test(t);
+  let perBird=parseFloat(lat(vc.perBird))||0, size=0, count=0, unit="";
+  const mm=all.match(/(\d+(?:\.\d+)?)\s*[*×xX]\s*(\d+(?:\.\d+)?)/);
+  if(mm){ const a=+mm[1], b=+mm[2]; count=Math.min(a,b); size=Math.max(a,b); unit=hasMl(all)?"ml":"dose"; }
+  if(!size){
+    const vm=vialT.match(/(\d+(?:\.\d+)?)/); if(vm){ size=+vm[1]; unit=hasMl(vialT)?"ml":(/جرع|dose/i.test(vialT)?"dose":""); }
+  }
+  if(!size){ const dm=doseT.match(/(\d[\d,]*)\s*(?:جرع|dose)/i); if(dm){ size=parseInt(dm[1].replace(/,/g,""),10); unit="dose"; } }
+  if(!perBird){ const pm=doseT.match(/(\d*\.?\d+)\s*(?:مل|سم|ml|cc)/i); if(pm && +pm[1]<=2) perBird=+pm[1]; }
+  if(!size){ const bm=doseT.match(/(\d{2,4})\s*(?:مل|سم|ml|cc)/i); if(bm && +bm[1]>=20){ size=+bm[1]; unit="ml"; } }
+  let kind=vc.liveKilled==="killed"?"killed":(vc.liveKilled==="live"?"live":"");
+  if(!kind) kind=(perBird||unit==="ml")?"killed":"live";
+  if(!unit) unit=kind==="killed"?"ml":"dose";
+  return {kind,size,unit,count,perBird};
+}
+function vaccNeed(q,birds){
+  // بيرجّع {qty,qtyUnit,bottles}
+  if(q.kind==="killed"){
+    const ml=q.perBird&&birds?Math.round(birds*q.perBird*10)/10:0;
+    const bottles=q.count||(q.size&&ml?Math.ceil(ml/q.size):0);
+    return {qty:ml,qtyUnit:"مل",bottles};
+  }
+  const bottles=q.count||(q.size&&birds?Math.ceil(birds/q.size):0);
+  return {qty:birds||0,qtyUnit:"جرعة",bottles};
+}
+function vaccRowCalc(id){
+  const r=document.getElementById(id); if(!r) return; const out=r.querySelector(".vc_calc"); if(!out) return;
+  const birds=parseInt((document.getElementById("nv_birdcount")||{}).value,10)||0;
+  const q=parseVaccQty({liveKilled:r.querySelector(".vc_livekilled").value,vial:r.querySelector(".vc_vial").value,perBird:r.querySelector(".vc_perbird").value,dose:""});
+  if(!birds){ out.textContent="اكتب عدد الطيور في أول الزيارة عشان يتحسب."; return; }
+  if(!q.size && !(q.kind==="killed"&&q.perBird)){ out.textContent=""; return; }
+  const n=vaccNeed(q,birds); const bs=n=>Number(n).toLocaleString("en-US");
+  let t="";
+  if(q.kind==="killed"){
+    if(!q.perBird){ out.textContent="اكتب جرعة الطائر بالمل (0.2 / 0.3 / 0.5)."; return; }
+    t=`${bs(birds)} طائر × ${q.perBird} مل = ${bs(n.qty)} مل`+(q.size?` ← ${n.bottles} زجاجة (${bs(q.size)} مل)`+(n.bottles*q.size>n.qty?` — الباقي ${bs(Math.round((n.bottles*q.size-n.qty)*10)/10)} مل`:""):" — اكتب حجم الزجاجة بالمل");
+  }else{
+    t=`${bs(birds)} طائر = ${bs(birds)} جرعة`+(q.size?` ← ${n.bottles} زجاجة (${bs(q.size)} جرعة)`+(n.bottles*q.size>birds?` — الباقي ${bs(n.bottles*q.size-birds)} جرعة`:""):"");
+  }
+  out.textContent="🧮 "+t;
+}
+function vaccRowWrite(id){
+  const r=document.getElementById(id); if(!r) return;
+  const birds=parseInt((document.getElementById("nv_birdcount")||{}).value,10)||0;
+  const q=parseVaccQty({liveKilled:r.querySelector(".vc_livekilled").value,vial:r.querySelector(".vc_vial").value,perBird:r.querySelector(".vc_perbird").value,dose:""});
+  const n=vaccNeed(q,birds); if(!q.size||!n.bottles){ alert("اكتب حجم الزجاجة وعدد الطيور الأول."); return; }
+  const el=r.querySelector(".vc_dose");
+  el.value=q.kind==="killed"?`${q.perBird?q.perBird+" مل — ":""}${n.bottles}*${q.size} مل`:`${n.bottles}*${q.size}`;
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+}
 function computeVaccConsumption(month, brandQ, company, clientId){
   const [y,mo]=month.split("-"); const bq=normCo(brandQ); const fc=normCo(company);
   const out={};
@@ -5636,12 +5699,16 @@ function computeVaccConsumption(month, brandQ, company, clientId){
       if(vc.company){ const k=normCo(vc.company); if(!g.companies[k]) g.companies[k]=String(vc.company).trim(); }
       g.uses++;
       const b=vaccBirdsOf(v); if(b) g.birds+=b; else g.noBirds++;
-      const vd=vaccVialDoses(vc); const vk=vd||0;
-      const vg=g.vials[vk]||(g.vials[vk]={birds:0,count:0}); vg.birds+=b; vg.count++;
+      const q=parseVaccQty(vc), n=vaccNeed(q,b);
+      const k=q.kind+"|"+(q.size||0)+"|"+q.unit;
+      const vg=g.vials[k]||(g.vials[k]={kind:q.kind,size:q.size,unit:q.unit,qty:0,qtyUnit:n.qtyUnit,bottles:0,count:0,unknown:0});
+      vg.count++; vg.qty+=n.qty; vg.bottles+=n.bottles; if(!n.bottles) vg.unknown++;
     });
   });
   return Object.values(out).sort((a,b)=>a.name.localeCompare(b.name,"ar"));
 }
+const vaccFmtQty=vg=>vg.qty?Number(Math.round(vg.qty*10)/10).toLocaleString("en-US")+" "+vg.qtyUnit:"—";
+const vaccFmtSize=vg=>vg.size?Number(vg.size).toLocaleString("en-US")+" "+(vg.unit==="ml"?"مل":"جرعة"):"غير مكتوب";
 function runVaccConsumption(){
   const host=document.getElementById("vaccConsResults");
   const month=document.getElementById("vcons_month").value;
@@ -5656,16 +5723,16 @@ function runVaccConsumption(){
       '<td rowspan="'+span+'" style="font-size:12px;color:#555;vertical-align:middle">'+(epiEsc(Object.values(g.companies).join("، "))||"—")+'</td>'+
       '<td rowspan="'+span+'" style="text-align:center;vertical-align:middle">'+g.uses+'</td>';
     return keys.map((k,i)=>{
-      const vg=g.vials[k]; const size=parseInt(k,10);
-      const need=size&&vg.birds?Math.ceil(vg.birds/size):null;
+      const vg=g.vials[k];
+      const bt=vg.bottles?vg.bottles+" زجاجة"+(vg.unknown?' <span style="color:#b26a00" title="'+vg.unknown+' سطر من غير بيانات كافية">⚠</span>':""):'—';
       return '<tr>'+(i===0?head:'')+
-        '<td style="text-align:center;font-weight:700;font-size:15px;color:#1c4f8a">'+(vg.birds?vg.birds.toLocaleString("en-US"):"—")+'</td>'+
-        '<td style="text-align:center;font-size:12px">'+(size?size.toLocaleString("en-US")+' جرعة':'<span style="color:#b26a00">غير مكتوب</span>')+'</td>'+
-        '<td style="text-align:center;font-weight:700;color:#1c6b45">'+(need!=null?need+' زجاجة':'—')+'</td></tr>';
+        '<td style="text-align:center;font-weight:700;font-size:15px;color:#1c4f8a;white-space:nowrap">'+vaccFmtQty(vg)+'<div class="small" style="font-weight:400;color:#777">'+(vg.kind==="killed"?"ميت (حقن)":"حي")+'</div></td>'+
+        '<td style="text-align:center;font-size:12px">'+(vg.size?vaccFmtSize(vg):'<span style="color:#b26a00">غير مكتوب</span>')+'</td>'+
+        '<td style="text-align:center;font-weight:700;color:#1c6b45">'+bt+'</td></tr>';
     }).join("");
   }).join("");
-  host.innerHTML='<div style="margin-top:14px"><div class="small" style="color:#555;margin-bottom:6px">'+(company?'🏷 تحصينات شركة «<b>'+epiEsc(company)+'</b>» — ':'')+'عدد الأصناف: <b>'+list.length+'</b> — عدد الطيور من عدد الزيارة (أو العدد الابتدائي للدورة). لو حجم الزجاجة «غير مكتوب» اكتبه في خانة الجرعة (مثال: 1000 جرعة).</div>'+
-    '<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th>التحصين</th><th>الشركة</th><th>عدد المرات</th><th>إجمالي الطيور</th><th>حجم الزجاجة</th><th>عدد الزجاجات</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn sm pri" onclick="exportVaccPDF()">📄 تصدير تقرير PDF</button></div></div>';
+  host.innerHTML='<div style="margin-top:14px"><div class="small" style="color:#555;margin-bottom:6px">'+(company?'🏷 تحصينات شركة «<b>'+epiEsc(company)+'</b>» — ':'')+'عدد الأصناف: <b>'+list.length+'</b> — الحي: جرعة لكل طائر، والميت: (عدد الطيور × جرعة الطائر بالمل). عدد الطيور من الزيارة (أو العدد الابتدائي للدورة). لو ظهر «غير مكتوب» أو ⚠ اكتب حجم الزجاجة (وجرعة الطائر للميت) في سطر التحصين أو بصيغة 3*1000 في الجرعة.</div>'+
+    '<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th>التحصين</th><th>الشركة</th><th>عدد المرات</th><th>الكمية المستهلكة</th><th>حجم الزجاجة</th><th>عدد الزجاجات</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn sm pri" onclick="exportVaccPDF()">📄 تصدير تقرير PDF</button></div></div>';
 }
 let __vaccMgrRows=[];
 function renderVaccManager(){
@@ -6210,10 +6277,10 @@ function exportVaccPDF(){
   const D=window.__lastVacc; if(!D||!D.list.length){ alert("احسب الاستهلاك أولاً."); return; }
   const rows=[]; let totalV=0;
   D.list.forEach(g=>{ const keys=Object.keys(g.vials); const cos=Object.values(g.companies).join("، ")||"—";
-    keys.forEach((k,i)=>{ const vg=g.vials[k], size=parseInt(k,10), need=size&&vg.birds?Math.ceil(vg.birds/size):null; if(need) totalV+=need;
-      rows.push({newGroup:i===0,cells:[i===0?g.name:"",i===0?cos:"",i===0?String(g.uses):"",vg.birds?vg.birds.toLocaleString("en-US"):"—",size?size.toLocaleString("en-US")+" جرعة":"غير مكتوب",need!=null?need+" زجاجة":"—"],bold:[1,0,0,1,0,1],colors:[null,"#555",null,"#1c4f8a",null,"#1c6b45"]}); }); });
-  exportTablePDF({title:"تقرير استهلاك التحصينات"+(D.company?" — شركة "+D.company:""), subtitle:["شهر "+D.month], headers:["التحصين","الشركة","عدد المرات","إجمالي الطيور","حجم الزجاجة","عدد الزجاجات"], widths:[0.25,0.17,0.10,0.18,0.15,0.15], rows,
-    footer:["عدد الأصناف: "+D.list.length+(totalV?" — إجمالي الزجاجات: "+totalV:"")], filename:"استهلاك-تحصينات"+(D.company?"-"+D.company:"")+"-"+D.month+".pdf"});
+    keys.forEach((k,i)=>{ const vg=g.vials[k]; if(vg.bottles) totalV+=vg.bottles;
+      rows.push({newGroup:i===0,cells:[i===0?g.name:"",i===0?cos:"",i===0?String(g.uses):"",vaccFmtQty(vg)+(vg.kind==="killed"?" (ميت)":" (حي)"),vaccFmtSize(vg),vg.bottles?vg.bottles+" زجاجة":"—"],bold:[1,0,0,1,0,1],colors:[null,"#555",null,"#1c4f8a",null,"#1c6b45"]}); }); });
+  exportTablePDF({title:"تقرير استهلاك التحصينات"+(D.company?" — شركة "+D.company:""), subtitle:["شهر "+D.month], headers:["التحصين","الشركة","عدد المرات","الكمية المستهلكة","حجم الزجاجة","عدد الزجاجات"], widths:[0.24,0.16,0.09,0.21,0.15,0.15], rows,
+    footer:["عدد الأصناف: "+D.list.length+(totalV?" — إجمالي الزجاجات: "+totalV:""),"الحي: جرعة لكل طائر — الميت: عدد الطيور × جرعة الطائر بالمل."], filename:"استهلاك-تحصينات"+(D.company?"-"+D.company:"")+"-"+D.month+".pdf"});
 }
 function renderAllDrugsConsumption(month, company){
   const host=document.getElementById("consumptionResults");
@@ -6567,6 +6634,17 @@ function addVaccRow(prefill){
       <div class="field"><label>طريقة التحصين</label><select class="vc_route">${routeOptions}</select></div>
       <div class="field" style="grid-column:span 2"><label>الجرعة / تعريف مختصر</label><input class="vc_dose" placeholder="مثال: 1000 جرعة/زجاجة تُذاب في مياه الشرب"></div>
     </div>
+    <div style="margin-top:6px;background:#f4f8f5;border:1px dashed #b7cfc0;border-radius:8px;padding:8px">
+      <div class="small" style="margin-bottom:4px"><b>🧮 حساب الكمية من عدد الطيور</b> <span style="color:#777">— حي: حجم الزجاجة بالجرعات (1000 / 2500 / 5000…) — ميت (حقن): جرعة الطائر بالمل (0.2 / 0.3 / 0.5) وحجم الزجاجة بالمل</span></div>
+      <div class="grid3">
+        <div class="field"><label>حجم الزجاجة</label><input class="vc_vial" list="vaccVialSizes" inputmode="decimal" placeholder="1000 جرعة أو 500 مل" oninput="vaccRowCalc('${id}')"></div>
+        <div class="field"><label>جرعة الطائر (مل) — للميت فقط</label>
+          <div style="display:flex;gap:4px;align-items:center"><input class="vc_perbird" inputmode="decimal" placeholder="0.3" style="flex:1;min-width:0" oninput="vaccRowCalc('${id}')">
+          ${["0.2","0.3","0.5"].map(x=>`<button type="button" class="btn sm" style="padding:2px 7px" onclick="this.closest('.medcard').querySelector('.vc_perbird').value='${x}';vaccRowCalc('${id}')">${x}</button>`).join("")}</div></div>
+        <div class="field" style="align-self:end"><button type="button" class="btn sm" onclick="vaccRowWrite('${id}')">✍ اكتبها في الجرعة</button></div>
+      </div>
+      <div class="vc_calc small" style="margin-top:4px;color:#1c4f8a;font-weight:700"></div>
+    </div>
     <div class="grid3" style="margin-top:6px">
       <div class="field"><label>عمر الأيام (يُكتب كل مرة يدويًا)</label><input class="vc_when" placeholder="مثال: يوم 12"></div>
       <div class="field" style="grid-column:span 2"><label>🏷 الشركة (داخلي — مش بيظهر في الروشتة)</label><input class="vc_company" list="companySuggestions" placeholder="اسم الشركة المنتجة / الموزّع" autocomplete="off"></div>
@@ -6582,6 +6660,8 @@ function addVaccRow(prefill){
   if(prefill.route) row.querySelector(".vc_route").value=prefill.route;
   if(prefill.dose) row.querySelector(".vc_dose").value=prefill.dose;
   if(prefill.when) row.querySelector(".vc_when").value=prefill.when;
+  if(prefill.vial) row.querySelector(".vc_vial").value=prefill.vial;
+  if(prefill.perBird) row.querySelector(".vc_perbird").value=prefill.perBird;
   if(prefill.company) row.querySelector(".vc_company").value=prefill.company;
   (prefill.diseases||[]).forEach(d=>{
     const dId=typeof d==="string"?d:d.id;
@@ -6639,7 +6719,9 @@ function collectVaccs(){
       dose: r.querySelector(".vc_dose").value.trim(),
       route: r.querySelector(".vc_route").value,
       when: r.querySelector(".vc_when").value.trim(),
-      company: (r.querySelector(".vc_company")||{value:""}).value.trim()
+      company: (r.querySelector(".vc_company")||{value:""}).value.trim(),
+      vial: (r.querySelector(".vc_vial")||{value:""}).value.trim(),
+      perBird: (r.querySelector(".vc_perbird")||{value:""}).value.trim()
     };
   }).filter(v=>v.brand || v.name);
 }
@@ -7866,7 +7948,7 @@ function editVisit(id){
   });
   document.getElementById("vaccRows").innerHTML=""; vaccCount=0;
   (v.vaccinesPrescribed||[]).forEach(vc=>{
-    addVaccRow({brand:vc.brand||vc.name, valency:vc.valency, liveKilled:vc.liveKilled, route:vc.route, dose:vc.dose, when:vc.when, diseases:vc.diseases, company:vc.company});
+    addVaccRow({brand:vc.brand||vc.name, valency:vc.valency, liveKilled:vc.liveKilled, route:vc.route, dose:vc.dose, when:vc.when, diseases:vc.diseases, company:vc.company, vial:vc.vial, perBird:vc.perBird});
   });
   document.getElementById("pendingMedResponses").innerHTML="";
 }
@@ -8005,6 +8087,12 @@ function restoreDraft(id){
   renderDraftBar();
   const m=document.getElementById("saveMsg"); if(m){ m.textContent="✅ اتسترجعت المسودة — كمّل وسجّل."; setTimeout(()=>{ if(m.textContent.startsWith("✅ اتسترجعت")) m.textContent=""; },6000); }
 }
+window.addEventListener("DOMContentLoaded",function initVaccCalc(){
+  const bc=document.getElementById("nv_birdcount");
+  if(bc) bc.addEventListener("input",()=>document.querySelectorAll("#vaccRows .medcard").forEach(r=>{ try{ vaccRowCalc(r.id); }catch(e){} }));
+  const vr=document.getElementById("vaccRows");
+  if(vr) vr.addEventListener("change",e=>{ const r=e.target.closest&&e.target.closest(".medcard"); if(r&&e.target.classList.contains("vc_livekilled")) vaccRowCalc(r.id); });
+});
 window.addEventListener("DOMContentLoaded",function initDrafts(){
   const root=document.getElementById("tab-newvisit"); if(!root) return;
   setTimeout(()=>{ __draftPristine=draftSnapshot().f; },0);
