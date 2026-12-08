@@ -334,6 +334,8 @@
 
     <div class="card">
       <h2>قائمة العملاء <span class="small" id="clientCount"></span></h2>
+      <div id="clientSegs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
+      <div id="clientTypeSegs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
       <div class="field"><input id="clientSearch" placeholder="ابحث بالاسم…" oninput="renderClients()"></div>
       <div id="clientsList"></div>
     </div>
@@ -3441,11 +3443,26 @@ function populateRegionSuggestions(){
   STATE.clients.forEach(c=>{ const n=(c.region||"").trim(); if(n) names.add(n); });
   dl.innerHTML=[...names].sort((a,b)=>a.localeCompare(b,"ar")).map(n=>`<option value="${n}">`).join("");
 }
+let CLIENT_SEG="all", CLIENT_TYPE_SEG="all";
+try{ CLIENT_SEG=localStorage.getItem("clientSeg")||"all"; CLIENT_TYPE_SEG=localStorage.getItem("clientTypeSeg")||"all"; }catch(e){}
+function clientGroupOf(c){ const t=c.birdType||""; if(["broiler","sasso","baladi"].includes(t)) return "meat"; if(t==="layer") return "layer"; return "other"; }
+function setClientSeg(v){ CLIENT_SEG=v; try{localStorage.setItem("clientSeg",v);}catch(e){} renderClients(); }
+function setClientTypeSeg(v){ CLIENT_TYPE_SEG=v; try{localStorage.setItem("clientTypeSeg",v);}catch(e){} renderClients(); }
+function renderClientSegs(){
+  const all=STATE.clients, typeOk=c=>CLIENT_TYPE_SEG==="all"||(CLIENT_TYPE_SEG==="monitoring")===(c.clientType==="monitoring");
+  const cnt=g=>all.filter(c=>typeOk(c)&&(g==="all"||clientGroupOf(c)===g)).length;
+  const btn=(cur,fn,v,label,n)=>`<button type="button" class="btn sm ${cur===v?'pri':''}" onclick="${fn}('${v}')">${label}${n!=null?` (${n})`:""}</button>`;
+  document.getElementById("clientSegs").innerHTML=[["all","📋 الكل"],["meat","🐔 تسمين"],["layer","🥚 بياض"],["other","🦆 أخرى"]].map(x=>btn(CLIENT_SEG,"setClientSeg",x[0],x[1],cnt(x[0]))).join("");
+  const grpOk=c=>CLIENT_SEG==="all"||clientGroupOf(c)===CLIENT_SEG;
+  const tc=t=>all.filter(c=>grpOk(c)&&(t==="all"||(t==="monitoring")===(c.clientType==="monitoring"))).length;
+  document.getElementById("clientTypeSegs").innerHTML=[["all","كل الأنواع"],["visit","زيارة"],["monitoring","متابعة"]].map(x=>btn(CLIENT_TYPE_SEG,"setClientTypeSeg",x[0],x[1],tc(x[0]))).join("");
+}
 function renderClients(){
   populateRegionSuggestions();
+  renderClientSegs();
   const host=document.getElementById("clientsList");
   const q=(document.getElementById("clientSearch")||{}).value?.trim().toLowerCase()||"";
-  const list=STATE.clients.filter(c=>!q||c.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,"ar"));
+  const list=STATE.clients.filter(c=>(!q||c.name.toLowerCase().includes(q))&&(CLIENT_SEG==="all"||clientGroupOf(c)===CLIENT_SEG)&&(CLIENT_TYPE_SEG==="all"||(CLIENT_TYPE_SEG==="monitoring")===(c.clientType==="monitoring"))).sort((a,b)=>a.name.localeCompare(b.name,"ar"));
   document.getElementById("clientCount").textContent="("+list.length+")";
   if(!list.length){host.innerHTML='<p class="hint">لا يوجد عملاء بعد.</p>';return;}
   const missingRegionCount=list.filter(c=>!(c.region||"").trim()).length;
