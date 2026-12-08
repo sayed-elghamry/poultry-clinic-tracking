@@ -2914,18 +2914,30 @@ async function buildPrescriptionCanvas(override){
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
   const inclOp=!!(document.getElementById("rx_incl_opinion")&&document.getElementById("rx_incl_opinion").checked);
   if((house&&!anyTarget)||(inclOp&&opinion)) programs.push({title:anyTarget?"":house,days:"",text:inclOp?opinion:""});
+  // التحصينات: تتجمّع حسب عمر التحصين ويُكتب الموعد في أول المجموعة؛ ولو نفس اليوم فيه أدوية/حقن تدخل معاها
+  const vNum=w=>{ const t=String(w||"").replace(/[٠-٩]/g,c=>"٠١٢٣٤٥٦٧٨٩".indexOf(c)); const m=t.match(/\d+/); return m?parseInt(m[0],10):null; };
+  const vGroups=[]; { const idx={};
+    vaccs.forEach(vc=>{ const n=vNum(vc.when); const k=n!=null?"n"+n:"t:"+String(vc.when||"").trim();
+      if(!(k in idx)){ idx[k]=vGroups.length; vGroups.push({n,when:String(vc.when||"").trim(),items:[]}); }
+      vGroups[idx[k]].items.push(vc); }); }
+  const vUsed=new Set();
   if(meds.length){
     const tOrder=[]; meds.forEach(m=>{ const t=(m.target||"").trim(); if(!tOrder.includes(t)) tOrder.push(t); });
     tOrder.forEach(t=>{
       groupMedsByDays(meds.filter(m=>(m.target||"").trim()===t)).forEach((g,gi)=>{
         let n=1;
         const lines=g.items.map(m=>formatMedLine(m.__combo?m:Object.assign({},m,{pack:""}),(n++)+"-").replace(/[💧💉]\s*/g,"").replace(/\s+—\s+/g," "));
+        const gl=String(g.label||"").replace(/[٠-٩]/g,c=>"٠١٢٣٤٥٦٧٨٩".indexOf(c));
+        const gnum=(gl.match(/(\d+)\s*(?:يوم|ايام|أيام|اليوم)/)||[])[1];
+        if(gnum!=null){ vGroups.forEach((vg,i)=>{ if(vg.n!=null && String(vg.n)===String(parseInt(gnum,10)) && !vUsed.has(i)){ vUsed.add(i); vg.items.forEach(vc=>lines.push(formatVaccLine(vc,{prefix:(n++)+"-",noWhen:true}).replace(/\s+—\s+/g," "))); } }); }
         programs.push({title:gi===0?t:"",days:g.label,text:lines.join("\n")});
       });
     });
   }
   if(treatmentPlan) programs.push({title:"",days:"خطة العلاج",text:treatmentPlan});
-  if(vaccs.length) programs.push({title:"",days:"التحصينات",text:vaccs.map(formatVaccLine).join("\n")});
+  const vRest=vGroups.filter((g,i)=>!vUsed.has(i)).sort((a,b)=>(a.n==null?1e9:a.n)-(b.n==null?1e9:b.n));
+  vRest.forEach((vg,i)=>{ programs.push({title:"",days:"التحصينات"+(vg.when?" — "+(vg.n!=null&&/^\d+$/.test(vg.when)?"عمر "+vg.when+" يوم":vg.when):""),text:vg.items.map(vc=>formatVaccLine(vc,{noWhen:true})).join("\n")}); });
+
   const d={
     owner:client?client.name:"", date, address:client?(client.address||""):"",
     age:(age!=null&&age!=="")?String(age):"", count:(count!=null&&count!=="")?String(count):"",
@@ -3021,14 +3033,15 @@ function formatMedLine(m, prefix){
   if(diseaseLabel) parts.push(`(${diseaseLabel})`);
   return parts.join(" — ");
 }
-function formatVaccLine(vc){
-  let parts=[`• ${vc.brand||vc.name}`];
+function formatVaccLine(vc,opt){
+  opt=opt||{};
+  let parts=[`${opt.prefix||"•"} ${vc.brand||vc.name}`];
   if(vc.brand && vc.name && vc.name!==vc.brand) parts.push(`(${vc.name})`);
   const lkAr=vc.liveKilled==="live"?"حي":(vc.liveKilled==="killed"?"ميت":"");
   if(lkAr) parts.push(lkAr);
   if(vc.dose) parts.push(vc.dose);
   if(vc.route) parts.push(vc.route);
-  if(vc.when) parts.push(`الموعد: ${vc.when}`);
+  if(vc.when && !opt.noWhen) parts.push(`الموعد: ${vc.when}`);
   return parts.join(" — ");
 }
 /* طباعة روشتة PDF لزيارة محفوظة سابقًا مباشرة من بياناتها (بدون الحاجة لفتح وضع التعديل) */
