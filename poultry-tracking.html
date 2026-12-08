@@ -3268,10 +3268,10 @@ function renderDashboard(){
   const _norm=t=>String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").trim().toLowerCase();
   const _farms=new Set(), _visitFarms=new Set();
   STATE.flocks.forEach(f=>{ const c=STATE.clients.find(x=>x.id===f.clientId); const mon=c&&c.clientType==="monitoring";
-    const k=mon?("c:"+f.clientId):("c:"+f.clientId+"|"+_norm(f.houseName||f.id)); _farms.add(k); if(!mon) _visitFarms.add(k); });
+    const k="c:"+f.clientId+"|"+_norm(f.houseName||f.id); _farms.add(k); if(!mon) _visitFarms.add(k); });
   host1.innerHTML=`
     <div class="statbox"><div class="num">${totalClients}</div><div class="lbl">إجمالي العملاء</div></div>
-    <div class="statbox"><div class="num">${_farms.size}</div><div class="lbl">إجمالي المزارع <span class="small">(زيارة ${_visitFarms.size} · متابعة ${_farms.size-_visitFarms.size})</span></div></div>
+    <div class="statbox"><div class="num">${_farms.size}</div><div class="lbl">إجمالي المزارع / العنابر <span class="small">(زيارة ${_visitFarms.size} · متابعة ${_farms.size-_visitFarms.size})</span></div></div>
     <div class="statbox"><div class="num">${openFlocksArr.length}</div><div class="lbl">دورات مفتوحة</div></div>
     <div class="statbox"><div class="num">${visitsToday}</div><div class="lbl">زيارات اليوم</div></div>`;
 
