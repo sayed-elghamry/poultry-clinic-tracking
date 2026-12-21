@@ -2910,6 +2910,7 @@ async function buildPrescriptionCanvas(override){
     confirmed=(typeof confirmedDxList!=="undefined"?confirmedDxList:[]).filter(x=>x.id!=="followup").map(x=>x.label);
   }
   const dx=confirmed.length?confirmed.join("، "):(top&&top.d&&top.score>0?top.d.ar:"");
+  window.__rxVisitDate=String(date||"").slice(0,10);
   const programs=[];
   const anyTarget=meds.some(m=>m.target&&String(m.target).trim());
   const inclOp=!!(document.getElementById("rx_incl_opinion")&&document.getElementById("rx_incl_opinion").checked);
@@ -2983,6 +2984,12 @@ function dayKeyOfLabel(label){
   if(t.replace(/[\s,،\-و]+/g,"")!=="") return null;
   return "days:"+found.sort((a,b)=>a-b).join(",");
 }
+/* ترتيب أسماء الأيام بدءًا من يوم الزيارة (يلفّ على الأسبوع) — مثال: زيارة الخميس وأيام الجمعة/السبت/الأحد → الجمعة، السبت، الأحد */
+function orderedDayNames(idxs){
+  let start=0; const ds=window.__rxVisitDate;
+  if(ds){ const d=new Date(ds+"T12:00:00"); if(!isNaN(d)) start=(d.getDay()+1)%7; }
+  return [...new Set(idxs)].sort((a,b)=>((a-start+7)%7)-((b-start+7)%7)).map(i=>DAY_NAMES[i]).join("، ");
+}
 function groupMedsByDays(meds){
   const groups=[]; const index={};
   collapseCombos(meds).forEach(m=>{
@@ -2991,12 +2998,12 @@ function groupMedsByDays(meds){
       label=String(m.daysLabel).trim(); key=dayKeyOfLabel(label)||("lbl:"+label.replace(/\s+/g," "));
     } else if(m.__combo && m.comboType==="injection"){
       key="__injection_once__"; label="مرة واحدة (حقن)";
-    } else if(m.__combo && m.comboDays && m.comboDays.length){
+    } else if(m.comboDays && m.comboDays.length){
       key="days:"+[...m.comboDays].sort((a,b)=>a-b).join(",");
-      label=DAY_NAMES.filter((d,i)=>m.comboDays.includes(i)).join("، ");
+      label=orderedDayNames(m.comboDays);
     } else {
       key=(m.days&&m.days.length)?"days:"+[...m.days].sort((a,b)=>a-b).join(","):"";
-      label=key? DAY_NAMES.filter((d,i)=>key.slice(5).split(",").map(Number).includes(i)).join("، ") : "يوميًا";
+      label=key? orderedDayNames(key.slice(5).split(",").map(Number)) : "يوميًا";
     }
     if(!(key in index)){
       index[key]=groups.length;
@@ -6877,7 +6884,14 @@ function addMedRow(){
     </div>
     <div class="grid2" style="margin-top:6px">
       <div class="field"><label>🏠 يخص (اختياري — يظهر كعنوان في الروشتة)</label><input class="m_target" placeholder="مثال: عنبر 3 أو كل العنابر"></div>
-      <div class="field"><label>📅 أيام الإعطاء (اختياري)</label><input class="m_dayslabel" placeholder="مثال: الأربعاء الخميس الجمعة"></div>
+      <div class="field"><label>✍️ أيام بنص حر (اختياري — مش لازم لو علّمت الأيام تحت)</label><input class="m_dayslabel" placeholder="مثال: الأربعاء الخميس الجمعة"></div>
+    </div>
+    <div class="field" style="margin-top:6px">
+      <label>📅 أيام الإعطاء — علّم الأيام (بتظهر بالترتيب من يوم الزيارة)</label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0">
+        ${DAY_NAMES.map((d,i)=>`<label class="small"><input type="checkbox" class="m_comboDay" value="${i}"> ${d}</label>`).join("")}
+      </div>
+      <div class="small" style="color:#777">الأصناف اللي في نفس مجموعة الدمج بتاخد نفس الأيام تلقائيًا.</div>
     </div>
     <div class="row" style="margin-top:8px;justify-content:space-between">
       <div class="small m_note"></div>
@@ -6896,10 +6910,7 @@ function addMedRow(){
       </div>
       <div class="small" style="color:#777;margin-top:4px">اكتب نفس الرمز في كل الأصناف اللي عايز تجمعهم مع بعض في سطر واحد بالروشتة المطبوعة (الحساب الفعلي لكل صنف في استهلاك الأصناف بيفضل مستقل زي ما هو). الحقنة بتتصنّف تلقائي "مرة واحدة" في الروشتة بدل "يوميًا".</div>
       <div style="margin-top:8px">
-        <label class="small">📅 أيام السقاية الأسبوعية (اختياري — للخلطة المائية بس؛ لو محدَّدة هتظهر بدل "يوميًا")</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0">
-          ${DAY_NAMES.map((d,i)=>`<label class="small"><input type="checkbox" class="m_comboDay" value="${i}"> ${d}</label>`).join("")}
-        </div>
+        <label class="small">⏱ مدة السقاية اليومية (اختياري)</label>
         <select class="m_comboHours">
           <option value="">مدة السقاية اليومية غير محدَّدة</option>
           <option value="8">سقاية 8 ساعات</option>
@@ -6945,7 +6956,7 @@ function formatMedDose(m){
   return m.dose||"";
 }
 function collectMeds(){
-  return [...document.querySelectorAll("#medRows .medcard")].map(r=>{
+  const list=[...document.querySelectorAll("#medRows .medcard")].map(r=>{
     const selVal=r.querySelector(".m_disease").value;
     const isOther=selVal==="__other__";
     return {
@@ -6966,6 +6977,13 @@ function collectMeds(){
       response:""
     };
   }).filter(m=>m.drug);
+  // أصناف نفس مجموعة الدمج بتاخد نفس الأيام (أول صنف معلَّم هو اللي يمشي على الكل)
+  const grp={};
+  list.forEach(m=>{ if(m.comboType&&m.comboGroup){ const k=m.comboType+"|"+m.comboGroup; const g=grp[k]||(grp[k]={days:null,label:""});
+    if(!g.days&&m.comboDays&&m.comboDays.length) g.days=m.comboDays; if(!g.label&&m.daysLabel) g.label=m.daysLabel; } });
+  list.forEach(m=>{ if(m.comboType&&m.comboGroup){ const g=grp[m.comboType+"|"+m.comboGroup];
+    if(g.days) m.comboDays=g.days.slice(); if(g.label) m.daysLabel=g.label; } });
+  return list;
 }
 
 /* ---------------------- محرك التعلّم من الحالات المؤكَّدة (حد أدنى 5 حالات) ---------------------- */
