@@ -4002,7 +4002,7 @@ function renderClientDetail(id){
           ${v.necropsyImageUrl?`<div class="small">🔬 ${attAnchor(v.necropsyImageUrl,"صورة التشريح")}</div>`:''}
           <div class="row" style="margin-top:4px">
             <button class="btn sm" onclick="editVisit('${v.id}')">✏️ تعديل الزيارة</button>
-            ${(meds.length||v.opinion||v.treatmentPlan)?`<button class="btn sm" onclick="printSavedVisitPrescription('${v.id}')">🖨️ روشتة PDF</button>`:''}${v.centerRef?`<button class="btn sm" onclick="centerSendSaved('${v.id}')">📤 ابعتها لملف المركز</button>`:''}
+            ${(meds.length||v.opinion||v.treatmentPlan)?`<button class="btn sm" onclick="printSavedVisitPrescription('${v.id}')">🖨️ روشتة PDF</button>`:''}${v.centerRef||centerLink()?`<button class="btn sm" onclick="centerSendSaved('${v.id}')">📤 ابعتها لملف المركز</button>`:''}
             <button class="btn sm" onclick="exportFullVisitReportPDF('${v.id}')">📄 تقرير شامل PDF</button>
             <button class="btn sm" onclick="exportFullVisitReportPDF('${v.id}',true)" title="يشمل تفاصيل الآفات والتشخيص التفريقي الكاملة">🔬 + تفاصيل التشريح</button>
             <button class="btn sm danger" onclick="deleteVisit('${v.id}')">🗑 حذف</button>
@@ -7868,14 +7868,14 @@ async function saveVisitInner(clientId,date){
   if(editingVisitId){
     const was=STATE.visits.find(v=>v.id===editingVisitId);
     await fs.collection("visits").doc(editingVisitId).update(visit);
-    if(was&&was.centerRef) centerVisit={id:editingVisitId,...visit,centerRef:was.centerRef,houseName:house};
+    if(was&&(was.centerRef||centerLink())) centerVisit={id:editingVisitId,...visit,centerRef:was.centerRef||null,houseName:house};
     document.getElementById("saveMsg").textContent="✅ تم حفظ التعديلات.";
   }else{
     visit.createdAt=new Date().toISOString();
     const cref=centerRefFor(clientId); if(cref) visit.centerRef=cref;
     const primaryRef=await fs.collection("visits").add(visit);
     STATE.visits.push({id:primaryRef.id,...visit});
-    if(cref) centerVisit={id:primaryRef.id,...visit,houseName:house};
+    if(cref||centerLink()) centerVisit={id:primaryRef.id,...visit,houseName:house};
     const clientName=(STATE.clients.find(c=>c.id===clientId)||{}).name||"";
     const appliedCount=await applyToOtherHouses({
       medications:visit.medications, vaccinesPrescribed:visit.vaccinesPrescribed,
@@ -8341,24 +8341,46 @@ function centerNote(text,visitId,ok){
   if(ok!==undefined){ const x=document.createElement("button"); x.className="btn sm"; x.textContent="✕"; x.onclick=()=>b.remove(); b.appendChild(x); }
   clearTimeout(window.__centerT); if(ok) window.__centerT=setTimeout(()=>b.remove(),8000);
 }
-async function centerSend(v){
-  centerNote("⏳ الروشتة رايحة لملف العميل في المركز…",v.id);
+/* الربط: مفتاح بييجي من تطبيق المركز أول مرة يفتح الصفحة دي، وبيسمح بإضافة الروشتات بس، ومابيقراش حاجة من المركز */
+function centerLink(){ try{ return localStorage.getItem("centerLink")||""; }catch(e){ return ""; } }
+function centerSent(id){ let m={}; try{ m=JSON.parse(localStorage.getItem("centerSent")||"{}"); if(id){ m[id]=1; const k=Object.keys(m); if(k.length>300) delete m[k[0]]; localStorage.setItem("centerSent",JSON.stringify(m)); } }catch(e){} return m; }
+const centerHasRx=v=>!!((v.medications||[]).length||v.opinion||v.treatmentPlan);
+async function centerSend(v,auto,to){
+  if(!v.centerRef&&!centerHasRx(v)) return;
+  if(!auto) centerNote("⏳ الروشتة رايحة لملف العميل في المركز…",v.id);
   try{
-    const o=visitRxOverride(v); if(v.houseName) o.houseName=v.houseName;
+    const cl=STATE.clients.find(c=>c.id===v.clientId)||{}, o=visitRxOverride(v); if(v.houseName) o.houseName=v.houseName;
     const canvas=await buildPrescriptionCanvas(o), d=canvas.__rx;
     const rx={date:v.date,dx:d.dx||"",follow:v.nextVisitDate||"",house:o.houseName||"",age:v.ageDays==null?"":String(v.ageDays),programs:(d.programs||[]).map(p=>({title:p.title||"",days:p.days||"",text:p.text||""}))};
-    const r=await fetch(CENTER_URL+"/api/rx",{method:"POST",credentials:"omit",headers:{"content-type":"text/plain"},signal:AbortSignal.timeout(40000),body:JSON.stringify({id:v.centerRef.id,key:v.centerRef.key,rx,img:canvas.toDataURL("image/jpeg",0.82)})});
+    const r=await fetch(CENTER_URL+"/api/rx",{method:"POST",credentials:"omit",headers:{"content-type":"text/plain"},signal:AbortSignal.timeout(40000),body:JSON.stringify({...(v.centerRef?{id:v.centerRef.id,key:v.centerRef.key}:{id:v.id,link:centerLink(),auto:!!auto,to:to||"",client:{id:v.clientId,name:cl.name||"",phone:cl.phone||""}}),rx,img:canvas.toDataURL("image/jpeg",0.82)})});
     const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||"المركز ما ردش");
-    centerNote("✅ الروشتة اتحطت في ملف العميل في المركز.",v.id,true); return true;
-  }catch(e){ centerNote("⚠ الزيارة محفوظة هنا، بس الروشتة ما وصلتش للمركز: "+(e.name==="TimeoutError"||e.name==="TypeError"?"راجع النت.":(e.message||e)),v.id,false); return false; }
+    centerSent(v.id);
+    if(!auto) centerNote(v.centerRef||j.client?"✅ الروشتة اتحطت في ملف العميل في المركز"+(j.client?": "+j.client:"")+".":"✅ الروشتة وصلت المركز. العميل مش متعرف عليه هناك، اختاره من صفحة «الروشتات».",v.id,true);
+    return true;
+  }catch(e){ if(auto) return false; centerNote("⚠ الزيارة محفوظة هنا، بس الروشتة ما وصلتش للمركز: "+(e.name==="TimeoutError"||e.name==="TypeError"?"راجع النت.":(e.message||e)),v.id,false); return false; }
 }
-function centerSendSaved(id){ const v=STATE.visits.find(x=>x.id===id); if(v&&v.centerRef) return centerSend(v); }
+function centerSendSaved(id){ const v=STATE.visits.find(x=>x.id===id); if(v&&(v.centerRef||centerLink())) return centerSend(v); }
 /* زيارة اتحفظت قبل الربط: نربطها بملف المركز ونبعت روشتتها بدل ما تتسجل مرتين */
 async function centerLinkSaved(id,ref){
-  const v=STATE.visits.find(x=>x.id===id); if(!v) return; window.__centerRef=null;
+  const v=STATE.visits.find(x=>x.id===id); if(!v) return; window.__centerRef=null; if(centerLink()&&!v.centerRef) return centerSend(v,false,ref.id);
   try{ await fs.collection("visits").doc(id).update({centerRef:ref}); }catch(e){ alert("⚠ "+(e.message||e)); return; }
   v.centerRef=ref; return centerSend(v);
 }
+/* أول ما تتربط، روشتات النهارده وامبارح اللي ما اتبعتتش بتروح لوحدها */
+(function centerPair(){
+  const h=location.hash||""; let k=(/^#center=([0-9a-f]{48})$/.exec(h)||[])[1];
+  if(/^#center=/.test(h)) history.replaceState(null,"",location.pathname+location.search);
+  else if(/^#visit=/.test(h)) try{ const x=JSON.parse(decodeURIComponent(h.slice(7))).link; if(/^[0-9a-f]{48}$/.test(x||"")) k=x; }catch(e){}
+  if(k) try{ localStorage.setItem("centerLink",k); }catch(e){}
+  if(!centerLink()) return;
+  const t0=Date.now(), timer=setInterval(async()=>{
+    if(document.getElementById("app").style.display!=="block"||!__acFlocksServer||!__acVisitsServer||!STATE.clients.length){ if(Date.now()-t0>15*60000) clearInterval(timer); return; }
+    clearInterval(timer);
+    const from=new Date(Date.now()-864e5).toLocaleDateString("en-CA"), sent=centerSent(); let n=0;
+    for(const v of STATE.visits.filter(v=>v.date>=from&&!v.centerRef&&!sent[v.id]&&centerHasRx(v))) if(await centerSend(v,true)) n++;
+    if(n&&!document.getElementById("centerMsg")) centerNote("✅ روشتات اتبعتت لتطبيق المركز: "+n,"",true);
+  },500);
+})();
 (function centerHandoff(){
   const m=/^#visit=(.+)$/.exec(location.hash||""); if(!m) return;
   let c=null; try{ c=JSON.parse(decodeURIComponent(m[1])); }catch(e){}
