@@ -2948,6 +2948,7 @@ async function buildPrescriptionCanvas(override){
   const S=8, canvas=document.createElement("canvas");
   canvas.width=Math.round(210*S); canvas.height=Math.round(297*S);
   rxRender(canvas.getContext("2d"),S,d);
+  canvas.__rx=d; // نص الروشتة، بيتبعت لملف العميل في تطبيق المركز
   return canvas;
 }
 
@@ -3051,20 +3052,23 @@ function formatVaccLine(vc,opt){
   if(vc.when && !opt.noWhen) parts.push(`الموعد: ${vc.when}`);
   return parts.join(" — ");
 }
+function visitRxOverride(v){
+  return {
+    clientId:v.clientId, date:v.date, flockId:v.flockId, region:v.region||"",
+    topDiagnoses:v.diagnosis&&v.diagnosis.topDiagnoses,
+    composites:v.diagnosis&&v.diagnosis.composites,
+    opinion:v.opinion, medications:v.medications, treatmentPlan:v.treatmentPlan,
+    houseName:(STATE.flocks.find(x=>x.id===v.flockId)||{}).houseName||v.houseName||"", ageDays:v.ageDays, birdCount:v.birdCount,
+    birdType:(STATE.flocks.find(x=>x.id===v.flockId)||{}).birdType||v.birdType||"", nextVisitDate:v.nextVisitDate, waterEstimateL:v.waterEstimateL,
+    confirmedDiagnoses:v.confirmedDiagnoses||[], vaccinesPrescribed:v.vaccinesPrescribed||v.vaccinations||[]
+  };
+}
 /* طباعة روشتة PDF لزيارة محفوظة سابقًا مباشرة من بياناتها (بدون الحاجة لفتح وضع التعديل) */
 async function printSavedVisitPrescription(visitId){
   const v=STATE.visits.find(x=>x.id===visitId); if(!v)return;
   const client=STATE.clients.find(c=>c.id===v.clientId);
   try{
-    const canvas=await buildPrescriptionCanvas({
-      clientId:v.clientId, date:v.date, flockId:v.flockId, region:v.region||"",
-      topDiagnoses:v.diagnosis&&v.diagnosis.topDiagnoses,
-      composites:v.diagnosis&&v.diagnosis.composites,
-      opinion:v.opinion, medications:v.medications, treatmentPlan:v.treatmentPlan,
-      houseName:(STATE.flocks.find(x=>x.id===v.flockId)||{}).houseName||v.houseName||"", ageDays:v.ageDays, birdCount:v.birdCount,
-      birdType:(STATE.flocks.find(x=>x.id===v.flockId)||{}).birdType||v.birdType||"", nextVisitDate:v.nextVisitDate, waterEstimateL:v.waterEstimateL,
-      confirmedDiagnoses:v.confirmedDiagnoses||[], vaccinesPrescribed:v.vaccinesPrescribed||v.vaccinations||[]
-    });
+    const canvas=await buildPrescriptionCanvas(visitRxOverride(v));
     const dataUrl=canvas.toDataURL("image/jpeg",0.92);
     const pdf=new jspdf.jsPDF({unit:"mm",format:"a4"});
     pdf.addImage(dataUrl,"JPEG",0,0,210,297);
@@ -3998,7 +4002,7 @@ function renderClientDetail(id){
           ${v.necropsyImageUrl?`<div class="small">🔬 ${attAnchor(v.necropsyImageUrl,"صورة التشريح")}</div>`:''}
           <div class="row" style="margin-top:4px">
             <button class="btn sm" onclick="editVisit('${v.id}')">✏️ تعديل الزيارة</button>
-            ${(meds.length||v.opinion||v.treatmentPlan)?`<button class="btn sm" onclick="printSavedVisitPrescription('${v.id}')">🖨️ روشتة PDF</button>`:''}
+            ${(meds.length||v.opinion||v.treatmentPlan)?`<button class="btn sm" onclick="printSavedVisitPrescription('${v.id}')">🖨️ روشتة PDF</button>`:''}${v.centerRef?`<button class="btn sm" onclick="centerSendSaved('${v.id}')">📤 ابعتها لملف المركز</button>`:''}
             <button class="btn sm" onclick="exportFullVisitReportPDF('${v.id}')">📄 تقرير شامل PDF</button>
             <button class="btn sm" onclick="exportFullVisitReportPDF('${v.id}',true)" title="يشمل تفاصيل الآفات والتشخيص التفريقي الكاملة">🔬 + تفاصيل التشريح</button>
             <button class="btn sm danger" onclick="deleteVisit('${v.id}')">🗑 حذف</button>
@@ -7860,13 +7864,18 @@ async function saveVisitInner(clientId,date){
     nextVisitNote: document.getElementById("v_nextVisitNote").value.trim() || null
   };
 
+  let centerVisit=null;
   if(editingVisitId){
+    const was=STATE.visits.find(v=>v.id===editingVisitId);
     await fs.collection("visits").doc(editingVisitId).update(visit);
+    if(was&&was.centerRef) centerVisit={id:editingVisitId,...visit,centerRef:was.centerRef,houseName:house};
     document.getElementById("saveMsg").textContent="✅ تم حفظ التعديلات.";
   }else{
     visit.createdAt=new Date().toISOString();
+    const cref=centerRefFor(clientId); if(cref) visit.centerRef=cref;
     const primaryRef=await fs.collection("visits").add(visit);
     STATE.visits.push({id:primaryRef.id,...visit});
+    if(cref) centerVisit={id:primaryRef.id,...visit,houseName:house};
     const clientName=(STATE.clients.find(c=>c.id===clientId)||{}).name||"";
     const appliedCount=await applyToOtherHouses({
       medications:visit.medications, vaccinesPrescribed:visit.vaccinesPrescribed,
@@ -7947,6 +7956,7 @@ async function saveVisitInner(clientId,date){
   document.getElementById("applyOtherHousesWrap").innerHTML="";
   document.getElementById("nv_house").focus();
   try{ clearSessionDraft(); }catch(_e){}
+  if(centerVisit) centerSend(centerVisit); // الزيارة محفوظة خلاص، والإرسال لوحده ما يعطلش حاجة
 }
 function editVisit(id){
   const v=STATE.visits.find(x=>x.id===id); if(!v)return;
@@ -8139,7 +8149,7 @@ function draftSnapshot(){
   const root=document.getElementById("tab-newvisit");
   root.querySelectorAll("[id]").forEach(el=>{ if(!el.style||!el.style.display) return; if(DRAFT_CONTAINERS.some(c=>document.getElementById(c).contains(el))) return; if(/Banner$|^saveMsg$|^nextVisitReminderRow$|^applyOtherHousesWrap$/.test(el.id)) return; shown[el.id]=el.style.display; });
   const sel=document.getElementById("nv_client"); const cn=sel&&sel.selectedOptions[0]&&sel.value?sel.selectedOptions[0].textContent:"";
-  return {f,ds,rows,shown,dx:(typeof confirmedDxList!=="undefined"?confirmedDxList:[]),pinned:window.__pinnedFlockId||null,editing:editingVisitId||null,
+  return {f,ds,rows,shown,dx:(typeof confirmedDxList!=="undefined"?confirmedDxList:[]),pinned:window.__pinnedFlockId||null,editing:editingVisitId||null,center:window.__centerRef||null,
     label:{client:cn,house:(document.getElementById("nv_house")||{}).value||"",date:(document.getElementById("nv_date")||{}).value||""}};
 }
 function draftMeaningful(snap){
@@ -8208,7 +8218,7 @@ function restoreDraft(id){
     });
     Object.keys(S.shown||{}).forEach(i=>{ const el=document.getElementById(i); if(el) el.style.display=S.shown[i]; });
     confirmedDxList=(S.dx||[]).slice(); renderConfirmedDxChips();
-    window.__pinnedFlockId=S.pinned||null;
+    window.__pinnedFlockId=S.pinned||null; window.__centerRef=S.center||null;
     document.querySelectorAll("#medRows .medcard").forEach(r=>{ try{ onMedDiseaseChange(r.id); }catch(e){} });
     document.querySelectorAll("#vaccRows .medcard").forEach(r=>r.querySelectorAll('input[type=checkbox]').forEach(cb=>{ try{ onVaccDiseaseToggle(r.id,cb); }catch(e){} }));
     if(S.editing && STATE.visits.some(v=>v.id===S.editing)){ editingVisitId=S.editing; document.getElementById("editModeBanner").style.display=""; } else { cancelVisitEdit(); }
@@ -8314,6 +8324,41 @@ window.addEventListener("DOMContentLoaded",function initCalc(){
 <!-- ---------------------- استقبال بيانات الزيارة من تطبيق المركز ----------------------
      بيشتغل بس لو الصفحة اتفتحت من زرار «المساعد الحقلي» في تطبيق المركز. بيملا الخانات ومابيحفظش حاجة لوحده. -->
 <script>
+const CENTER_URL="https://center-app.poultrylabcenter.workers.dev";
+const centerNm=t=>String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").trim().toLowerCase();
+const centerTel=t=>String(t||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g,"").slice(-10);
+/* الزيارة اللي جاية من المركز بتتربط بملف نفس العميل بس. لو اختار عميل تاني بنسأله الأول */
+function centerRefFor(clientId){
+  const r=window.__centerRef; window.__centerRef=null; if(!r) return null;
+  const c=STATE.clients.find(x=>x.id===clientId)||{}, p=centerTel(r.phone);
+  const same=(p.length>8&&centerTel(c.phone)===p)||centerNm(c.name)===centerNm(r.name);
+  return same||confirm("الروشتة دي تتحط في ملف «"+r.name+"» في تطبيق المركز؟\n\nإنت مختار هنا: "+(c.name||"—"))?{id:r.id,key:r.key}:null;
+}
+function centerNote(text,visitId,ok){
+  let b=document.getElementById("centerMsg"); if(!b){ b=document.createElement("div"); b.id="centerMsg"; b.style.cssText="position:fixed;inset:auto 12px 76px;z-index:9999;background:#12312E;color:#fff;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.3)"; document.body.appendChild(b); }
+  b.textContent=""; const s=document.createElement("span"); s.style.flex="1"; s.textContent=text; b.appendChild(s);
+  if(ok===false){ const r=document.createElement("button"); r.className="btn sm"; r.textContent="جرب تاني"; r.onclick=()=>centerSendSaved(visitId); b.appendChild(r); }
+  if(ok!==undefined){ const x=document.createElement("button"); x.className="btn sm"; x.textContent="✕"; x.onclick=()=>b.remove(); b.appendChild(x); }
+  clearTimeout(window.__centerT); if(ok) window.__centerT=setTimeout(()=>b.remove(),8000);
+}
+async function centerSend(v){
+  centerNote("⏳ الروشتة رايحة لملف العميل في المركز…",v.id);
+  try{
+    const o=visitRxOverride(v); if(v.houseName) o.houseName=v.houseName;
+    const canvas=await buildPrescriptionCanvas(o), d=canvas.__rx;
+    const rx={date:v.date,dx:d.dx||"",follow:v.nextVisitDate||"",house:o.houseName||"",age:v.ageDays==null?"":String(v.ageDays),programs:(d.programs||[]).map(p=>({title:p.title||"",days:p.days||"",text:p.text||""}))};
+    const r=await fetch(CENTER_URL+"/api/rx",{method:"POST",credentials:"omit",headers:{"content-type":"text/plain"},signal:AbortSignal.timeout(40000),body:JSON.stringify({id:v.centerRef.id,key:v.centerRef.key,rx,img:canvas.toDataURL("image/jpeg",0.82)})});
+    const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||"المركز ما ردش");
+    centerNote("✅ الروشتة اتحطت في ملف العميل في المركز.",v.id,true); return true;
+  }catch(e){ centerNote("⚠ الزيارة محفوظة هنا، بس الروشتة ما وصلتش للمركز: "+(e.name==="TimeoutError"||e.name==="TypeError"?"راجع النت.":(e.message||e)),v.id,false); return false; }
+}
+function centerSendSaved(id){ const v=STATE.visits.find(x=>x.id===id); if(v&&v.centerRef) return centerSend(v); }
+/* زيارة اتحفظت قبل الربط: نربطها بملف المركز ونبعت روشتتها بدل ما تتسجل مرتين */
+async function centerLinkSaved(id,ref){
+  const v=STATE.visits.find(x=>x.id===id); if(!v) return; window.__centerRef=null;
+  try{ await fs.collection("visits").doc(id).update({centerRef:ref}); }catch(e){ alert("⚠ "+(e.message||e)); return; }
+  v.centerRef=ref; return centerSend(v);
+}
 (function centerHandoff(){
   const m=/^#visit=(.+)$/.exec(location.hash||""); if(!m) return;
   let c=null; try{ c=JSON.parse(decodeURIComponent(m[1])); }catch(e){}
@@ -8354,6 +8399,14 @@ window.addEventListener("DOMContentLoaded",function initCalc(){
     const b=document.createElement("div"); b.className="banner match"; b.style.margin="8px 10px";
     b.textContent=hit?"✅ البيانات جت من تطبيق المركز للعميل «"+hit.name+"». راجعها وكمّل التشريح.":"🆕 العميل ده مش متسجل هنا"+(byTel.length>1||byName.length?" بنفس الرقم، وفيه اسم مشابه في القائمة":"")+". اسمه ورقمه مكتوبين تحت: اضغط «احفظ واختاره»، أو اختاره من القائمة.";
     $("tab-newvisit").prepend(b); scrollTo(0,0);
+    const ref=c.ref&&/^[\w-]{1,60}$/.test(c.ref.id||"")&&/^[0-9a-f]{32}$/.test(c.ref.key||"")?{id:c.ref.id,key:c.ref.key}:null;
+    if(ref){
+      window.__centerRef={...ref,name:clean(c.name,80),phone:clean(c.phone,30)};
+      if(hit) STATE.visits.filter(v=>v.clientId===hit.id&&v.date===$("nv_date").value).forEach(v=>{
+        const f=STATE.flocks.find(x=>x.id===v.flockId)||{}, k=document.createElement("button"); k.type="button"; k.className="btn sm pri"; k.style.cssText="display:block;margin-top:8px";
+        k.textContent="فيه زيارة محفوظة لنفس اليوم"+(f.houseName?" ("+f.houseName+")":"")+": ابعت روشتتها لملف المركز"; k.onclick=()=>centerLinkSaved(v.id,ref); b.appendChild(k);
+      });
+    }
     // البيانات الجاية من المركز لوحدها مش مسودة، عشان ما تزحّش مسوداتك. أول ما تكتب أو تعلّم على حاجة بتتحفظ مسودة عادي
     __draftPristine=draftSnapshot().f;
     const touched=e=>{ if(e.isTrusted){ __draftPristine={}; $("tab-newvisit").removeEventListener("input",touched,true); } }; $("tab-newvisit").addEventListener("input",touched,true);
