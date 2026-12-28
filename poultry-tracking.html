@@ -5526,7 +5526,7 @@ function checkFlockMatch(){
     }
   }
 
-  const {match,warnings}=findMatchingFlock(clientId,house,date,age,birdCount);
+  const {match,warnings=[]}=findMatchingFlock(clientId,house,date,age,birdCount);
   if(match){
     newFields.style.display="none";
     const dayOfCycle=daysBetween(match.placementDate,date)+1;
@@ -8311,5 +8311,54 @@ window.addEventListener("DOMContentLoaded",function initCalc(){
   <button type="button" class="put" onclick="calcPut()">↩ حطّ النتيجة في الخانة</button>
   <div class="tgt" id="calcTgt"></div>
 </div>
+<!-- ---------------------- استقبال بيانات الزيارة من تطبيق المركز ----------------------
+     بيشتغل بس لو الصفحة اتفتحت من زرار «المساعد الحقلي» في تطبيق المركز. بيملا الخانات ومابيحفظش حاجة لوحده. -->
+<script>
+(function centerHandoff(){
+  const m=/^#visit=(.+)$/.exec(location.hash||""); if(!m) return;
+  let c=null; try{ c=JSON.parse(decodeURIComponent(m[1])); }catch(e){}
+  history.replaceState(null,"",location.pathname+location.search); // البيانات ما تفضلش في عنوان الصفحة
+  if(!c||typeof c!=="object") return;
+  const $=id=>document.getElementById(id);
+  const clean=(v,n)=>String(v==null?"":v).replace(/[<>]/g," ").trim().slice(0,n||300);
+  const set=(id,v,n)=>{ const e=$(id), t=clean(v,n); if(e&&t!==""){ e.value=t; e.dataset.autofilled=""; } };
+  const nm=t=>clean(t).replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g," ").toLowerCase();
+  const tel=t=>String(t||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g,"").slice(-10);
+  const BT={"تسمين":"broiler","بياض":"layer","أمهات":"breeder","بط":"duck_broiler"};
+  const t0=Date.now(); let seen=0;
+  const timer=setInterval(()=>{
+    if($("app").style.display!=="block"){ if(Date.now()-t0>15*60000) clearInterval(timer); return; } // لسه ما دخلش
+    if(!seen) seen=Date.now();
+    const ready=__acFlocksServer&&__acVisitsServer&&$("nv_client").options.length>1;
+    if(!ready&&Date.now()-seen<10000) return;
+    clearInterval(timer); fill();
+  },300);
+  function fill(){
+    showTab("newvisit");
+    set("nv_date",/^\d{4}-\d\d-\d\d$/.test(c.date)?c.date:""); if(["farm","lab","call"].includes(c.place)) $("nv_location").value=c.place;
+    set("nv_house",c.house,60); if(c.age>0) set("nv_age",Math.round(c.age)); if(c.birds>0) set("nv_birdcount",Math.round(c.birds));
+    const p=tel(c.phone), byTel=p.length>8?STATE.clients.filter(x=>tel(x.phone)===p):[], byName=STATE.clients.filter(x=>nm(x.name)===nm(c.name));
+    const hit=byTel.length===1?byTel[0]:(byName.length===1&&(!p||!tel(byName[0].phone)||tel(byName[0].phone)===p)?byName[0]:null);
+    if(hit) $("nv_client").value=hit.id;
+    else{
+      $("quickClientBox").style.display="block"; set("qc_name",c.name,80); set("qc_phone",c.phone,30); set("qc_region",c.farm,80);
+      if(BT[c.sector]){ $("nf_birdtype").value=BT[c.sector]; $("nf_birdtype").dataset.touched="1"; updateProdVisibility(); populateBreedSelect(); renderDxOrgans(); populateConfirmedDiagnosisSelect(); }
+    }
+    onClientChangeForVisit();
+    set("v_complaint",c.complaint,600); if(c.alive>0) set("v_sample_alive",c.alive); if(c.dead>0) set("v_sample_dead",c.dead); updateSampleTotal();
+    if(c.alive>0||c.dead>0){ set("dx_nbirds",Math.min(50,(+c.alive||0)+(+c.dead||0))); dxOnNbirds(); }
+    if(["طبيعي","منخفض","متوقف"].includes(c.feed)){ $("v_feed").value=c.feed; onFeedChange(); }
+    if(c.feedKg>0) set("v_feedActualKg",c.feedKg);
+    set("v_vacc",c.vacc,600); set("v_prevmed",c.meds,600);
+    updateMortCalc(); refreshBreedTarget(); updateWaterEstimate(); dxCompute();
+    const b=document.createElement("div"); b.className="banner match"; b.style.margin="8px 10px";
+    b.textContent=hit?"✅ البيانات جت من تطبيق المركز للعميل «"+hit.name+"». راجعها وكمّل التشريح.":"🆕 العميل ده مش متسجل هنا"+(byTel.length>1||byName.length?" بنفس الرقم، وفيه اسم مشابه في القائمة":"")+". اسمه ورقمه مكتوبين تحت: اضغط «احفظ واختاره»، أو اختاره من القائمة.";
+    $("tab-newvisit").prepend(b); scrollTo(0,0);
+    // البيانات الجاية من المركز لوحدها مش مسودة، عشان ما تزحّش مسوداتك. أول ما تكتب أو تعلّم على حاجة بتتحفظ مسودة عادي
+    __draftPristine=draftSnapshot().f;
+    const touched=e=>{ if(e.isTrusted){ __draftPristine={}; $("tab-newvisit").removeEventListener("input",touched,true); } }; $("tab-newvisit").addEventListener("input",touched,true);
+  }
+})();
+</script>
 </body>
 </html>
