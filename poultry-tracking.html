@@ -8355,7 +8355,7 @@ async function centerSend(v,auto,to){
     const r=await fetch(CENTER_URL+"/api/rx",{method:"POST",credentials:"omit",headers:{"content-type":"text/plain"},signal:AbortSignal.timeout(40000),body:JSON.stringify({...(v.centerRef?{id:v.centerRef.id,key:v.centerRef.key}:{id:v.id,link:centerLink(),auto:!!auto,to:to||"",client:{id:v.clientId,name:cl.name||"",phone:cl.phone||""}}),rx,img:canvas.toDataURL("image/jpeg",0.82)})});
     const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||"المركز ما ردش");
     centerSent(v.id);
-    if(!auto) centerNote(v.centerRef||j.client?"✅ الروشتة اتحطت في ملف العميل في المركز"+(j.client?": "+j.client:"")+".":"✅ الروشتة وصلت المركز. العميل مش متعرف عليه هناك، اختاره من صفحة «الروشتات».",v.id,true);
+    if(!auto) centerNote(v.centerRef||j.client?"✅ الروشتة اتحطت في ملف العميل في المركز"+(j.client?": "+j.client:"")+".":"✅ الروشتة وصلت المركز، والعميل متسجل هناك «حقلي» بره الحسابات.",v.id,true);
     return true;
   }catch(e){ if(auto) return false; centerNote("⚠ الزيارة محفوظة هنا، بس الروشتة ما وصلتش للمركز: "+(e.name==="TimeoutError"||e.name==="TypeError"?"راجع النت.":(e.message||e)),v.id,false); return false; }
 }
